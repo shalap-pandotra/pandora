@@ -19,6 +19,7 @@ let selectedBook = $state(null);
 let sessionBooks = $state([]);
 let editIndex = $state(-1);
 let restoreOpen = $state(false);
+let libraryStatus = $state({ writable: true, reason: '', schema: 0 });
 let staged = $state([]);
 let sessionUi = $state({ customOpen: false, coverOpen: false });
 let sessionError = $state('');
@@ -320,7 +321,7 @@ async function loadSessionNames() {
 }
 
 function openEditor() {
-  if (!selectedBook) return;
+  if (!selectedBook || !libraryStatus.writable) return;
   sessionBooks = books.slice();
   editIndex = Math.max(0, sessionBooks.findIndex((b) => b.id === selectedBook.id));
   staged = [];
@@ -465,6 +466,8 @@ async function openLibrary() {
   try {
     allBooks = null;
     await invoke('set_library_path', { path: libraryPath });
+    // If this call fails the page assumes editing is fine. The save and restore commands check again themselves.
+    libraryStatus = await invoke('library_status').catch(() => ({ writable: true, reason: '', schema: 0 }));
     allBooks = await invoke('get_books_filtered', { filter: { author_id: null, series_id: null, tag_id: null, search: null, custom_column_id: null, custom_value_id: null } });
   } catch (e) {
     console.error('Failed to open library at this path:', e);
@@ -523,10 +526,10 @@ async function openLibrary() {
         onpointerdown={startDrag}
         onkeydown={handleResizerKeydown}
       ></div>
-      <BookList {books} selectedId={selectedBook?.id} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded) restoreOpen = true; }} height={gridHeight} />
+      <BookList {books} selectedId={selectedBook?.id} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
     </div>
   </div>
-  <StatusBar libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} />
+  <StatusBar libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} notice={libraryStatus.writable ? '' : libraryStatus.reason} />
 </div>
 
 <style>

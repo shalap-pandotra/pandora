@@ -294,6 +294,8 @@ fn read_entry(app: &AppHandle, label: &str, name: &str) -> Result<Response<Vec<u
 const FONT_STEP_MIN: i32 = -5;
 const FONT_STEP_MAX: i32 = 10;
 const PADDING_MAX: u32 = 400;
+const LINE_STEP_MIN: i32 = -2;
+const LINE_STEP_MAX: i32 = 10;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
@@ -317,11 +319,14 @@ pub struct Settings {
     padding: Padding,
     /// Two pages side by side, turned a spread at a time, instead of one scrolling column.
     two_columns: bool,
+    /// Line spacing in tenths above or below the book's own: 0 is as the book has it, 3 is 1.3 times.
+    line_step: i32,
 }
 
 impl Settings {
     fn clamped(mut self) -> Self {
         self.font_step = self.font_step.clamp(FONT_STEP_MIN, FONT_STEP_MAX);
+        self.line_step = self.line_step.clamp(LINE_STEP_MIN, LINE_STEP_MAX);
         for side in [&mut self.padding.top, &mut self.padding.right, &mut self.padding.bottom, &mut self.padding.left] {
             *side = (*side).min(PADDING_MAX);
         }

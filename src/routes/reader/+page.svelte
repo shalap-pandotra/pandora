@@ -7,6 +7,7 @@ import { onMount, tick } from 'svelte';
 import TopBar from '../../lib/TopBar.svelte';
 import ReaderSettings from '../../lib/ReaderSettings.svelte';
 import ReaderPicker from '../../lib/ReaderPicker.svelte';
+import ReaderToc from '../../lib/ReaderToc.svelte';
 import LinkPreview from '../../lib/LinkPreview.svelte';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { EPUB } from '../../lib/foliate/epub.js';
@@ -33,10 +34,16 @@ let panelOpen = $state(false);
 let panelHeight = $state(0);
 let pickerOpen = $state(false);
 let pickerError = $state('');
+let tocOpen = $state(false);
+let tocCurrent = $state('');
+let tocPath = $state('');
+let tocItems = $state(/** @type {any[]} */ ([]));
+let tocSource = $state('toc');
+let tocBusy = false;
 let fullscreen = $state(false);
 /** Height of the cover over a part-shown line at the bottom of the screen (see coverCutLine). */
 let cutoff = $state(0);
-let settings = $state({ font_step: 0, padding: { top: 32, right: 48, bottom: 32, left: 48 }, two_columns: false });
+let settings = $state({ font_step: 0, line_step: 0, padding: { top: 32, right: 48, bottom: 32, left: 48 }, two_columns: false });
 let area = $state({ width: 0, height: 0 });
 let readingEl = $state();
 /** @type {any} */
@@ -196,6 +203,71 @@ $effect(() => {
 function stepFont(/** @type {number} */ delta) {
   const font_step = Math.min(FONT_STEP_MAX, Math.max(FONT_STEP_MIN, settings.font_step + delta));
   if (font_step !== settings.font_step) saveSettings({ ...settings, font_step });
+}
+
+// ---- Line spacing
+//
+// Line spacing is a multiplier on the book's own. Each line-height in a page's styles, and in its
+// inline styles, is rewritten once as the same value times --pandora-lh, which is set on the page's
+// root. Text that sets no line-height inherits one scaled the same way, from a rule added with the
+// page's other styles (see showBook). "normal" counts as 1.2 once the spacing is not the default.
+// At the default step nothing changes.
+
+const LINE_STEP_MIN = -2;
+const LINE_STEP_MAX = 10;
+const lineFactor = () => (10 + settings.line_step) / 10;
+const lineScalable = new WeakSet();
+const LINE_KEYWORDS = new Set(['inherit', 'initial', 'unset', 'revert', 'revert-layer']);
+
+function makeLineHeightsScalable(/** @type {Document} */ doc) {
+  if (lineScalable.has(doc)) return;
+  lineScalable.add(doc);
+  const fix = (/** @type {CSSStyleDeclaration} */ style) => {
+    const value = style.getPropertyValue('line-height').trim();
+    if (!value || value.includes('--pandora') || LINE_KEYWORDS.has(value.toLowerCase())) return;
+    const scaled = value.toLowerCase() === 'normal'
+      ? 'var(--pandora-normal, normal)'
+      : `calc((${value}) * var(--pandora-lh, 1))`;
+    style.setProperty('line-height', scaled, style.getPropertyPriority('line-height'));
+  };
+  const walk = (/** @type {CSSRuleList} */ rules) => {
+    for (const rule of /** @type {any[]} */ ([...rules])) {
+      if (rule.style) fix(rule.style);
+      if (rule.cssRules) walk(rule.cssRules);
+      try { if (rule.styleSheet) walk(rule.styleSheet.cssRules); } catch {}
+    }
+  };
+  for (const sheet of [...doc.styleSheets]) {
+    try { walk(sheet.cssRules); } catch {}
+  }
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (doc.querySelectorAll('[style*="line-height"]'))) fix(el.style);
+}
+
+function applyLineSpacing(/** @type {Document} */ doc) {
+  const root = doc.documentElement;
+  if (!root) return;
+  makeLineHeightsScalable(doc);
+  const factor = lineFactor();
+  root.style.setProperty('--pandora-lh', String(factor));
+  root.style.setProperty('--pandora-normal', factor === 1 ? 'normal' : `calc(1.2 * ${factor})`);
+}
+
+let appliedLine = 0;
+$effect(() => {
+  const step = settings.line_step;
+  if (!view || step === appliedLine) return;
+  appliedLine = step;
+  for (const { doc } of view.renderer.getContents()) {
+    applyLineSpacing(doc);
+    layoutFigures(doc);
+  }
+  // Re-rendering scrolls back to the text that was at the top, so the place is kept.
+  rerender();
+});
+
+function stepSpacing(/** @type {number} */ delta) {
+  const line_step = Math.min(LINE_STEP_MAX, Math.max(LINE_STEP_MIN, settings.line_step + delta));
+  if (line_step !== settings.line_step) saveSettings({ ...settings, line_step });
 }
 
 // ---- Settings, shared with every other reader window
@@ -853,7 +925,7 @@ function say(/** @type {string} */ message) {
   noticeTimer = setTimeout(() => (notice = ''), 2500);
 }
 
-async function followLink(/** @type {string} */ href) {
+async function followLink(/** @type {string} */ href, { back = true } = {}) {
   if (!view || changingChapter) return;
   links?.hide();
   const from = hereCfi();
@@ -875,9 +947,20 @@ async function followLink(/** @type {string} */ href) {
     say('That link goes nowhere.');
     return;
   }
-  if (from) backSpot = from;
+  if (back) {
+    if (from) backSpot = from;
+  } else {
+    // A jump the reader chose, from the contents: no way back is offered, any older way back no
+    // longer applies, and the new place is the one to keep, so it is saved now and not after the
+    // next move.
+    backSpot = null;
+    holdSaves = false;
+    const here = hereCfi();
+    if (ready && here) savePositionSoon(here, lastFraction);
+  }
   syncLayout();
 }
+
 /** With two columns, a note reached by a link shows alone: nothing before it, nothing after it. */
 async function focusNoteAt(/** @type {string} */ href) {
   const doc = currentDoc();
@@ -1126,6 +1209,7 @@ async function toggleFullscreen() {
 
 async function togglePanel() {
   panelOpen = !panelOpen;
+  if (panelOpen) tocOpen = false;
   if (!panelOpen) {
     await tick();
     readingEl?.focus();
@@ -1140,7 +1224,7 @@ function onKey(/** @type {KeyboardEvent} */ e) {
       links.hide();
       return;
     }
-    if (!e.ctrlKey && !e.altKey && !e.metaKey && ['c', ' ', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && ['c', 't', ' ', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
       e.preventDefault();
       return;
     }
@@ -1160,6 +1244,11 @@ function onKey(/** @type {KeyboardEvent} */ e) {
   if (e.key === 'F11') {
     e.preventDefault();
     toggleFullscreen();
+    return;
+  }
+  if (e.key === 'Escape' && tocOpen) {
+    e.preventDefault();
+    closeToc();
     return;
   }
   if (e.key === 'Escape' && pickerOpen) {
@@ -1193,7 +1282,7 @@ function onKey(/** @type {KeyboardEvent} */ e) {
     return;
   }
   // While the panel or the picker is open, it owns the keyboard.
-  if (!view || panelOpen || pickerOpen || e.altKey || e.metaKey) return;
+  if (!view || panelOpen || pickerOpen || tocOpen || e.altKey || e.metaKey) return;
   /** @type {Record<string, () => void>} */
   const moves = {
     ' ': () => stepScreen(e.shiftKey ? -1 : 1),
@@ -1204,11 +1293,12 @@ function onKey(/** @type {KeyboardEvent} */ e) {
     ArrowDown: () => stepLine(1),
     ArrowUp: () => stepLine(-1),
     c: () => goBack(),
+    t: () => openToc(),
   };
   const move = moves[e.key];
   if (move) {
     e.preventDefault();
-    if (e.key !== 'c') backSpot = null;
+    if (e.key !== 'c' && e.key !== 't') backSpot = null;
     move();
   }
 }
@@ -1227,7 +1317,7 @@ function onWheel(/** @type {WheelEvent} */ e) {
   }
   links?.hide();
   // The picker's list scrolls as usual.
-  if (pickerOpen && !e.ctrlKey) return;
+  if ((pickerOpen || tocOpen) && !e.ctrlKey) return;
   e.preventDefault();
   if (e.ctrlKey || !view) return;
   const delta = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
@@ -1285,10 +1375,129 @@ function turnSpread(/** @type {number} */ dir) {
   return dir > 0 ? r.next() : r.prev();
 }
 
+// ---- Table of contents (T)
+
+// A book's own table of contents is used when it has one worth using. Many converted books carry a
+// stub with a single entry. Then the list is rebuilt from the book itself: first from a contents page
+// (a short page near the front or the back that is mostly links into the book), else from the titles
+// of its sections. What was found is remembered for the book.
+const contentsCache = new WeakMap();
+
+const countEntries = (/** @type {any[] | undefined} */ items) =>
+  (items ?? []).reduce((n, it) => n + (it.href ? 1 : 0) + countEntries(it.subitems), 0);
+
+/** The links of a page that is mostly links into the book, or null if this is not a contents page. */
+function linksOfContentsPage(/** @type {Document} */ doc, /** @type {any} */ section) {
+  const textLength = (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim().length;
+  /** @type {{ label: string, href: string }[]} */
+  const items = [];
+  const seen = new Set();
+  let linked = 0;
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const raw = a.getAttribute('href') ?? '';
+    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue; // outside the book
+    const label = (a.textContent ?? '').replace(/\s+/g, ' ').trim();
+    linked += label.length;
+    const href = section.resolveHref(raw);
+    if (!label || !href || href.split('#')[0] === section.id || seen.has(href)) continue;
+    seen.add(href);
+    items.push({ label, href });
+  }
+  return items.length >= 5 && linked >= 0.7 * textLength ? items : null;
+}
+
+async function contentsFromPage(/** @type {any} */ book) {
+  const sections = book.sections ?? [];
+  for (let i = 0; i < sections.length; i++) {
+    if (i >= 15 && i < sections.length - 4) continue; // a contents page is at the front or the back
+    if (sections[i].size > 60000) continue; // and it is short
+    try {
+      const items = linksOfContentsPage(await sections[i].createDocument(), sections[i]);
+      if (items) return items;
+    } catch {}
+  }
+  return null;
+}
+
+async function contentsFromTitles(/** @type {any} */ book) {
+  const sections = (book.sections ?? []).slice(0, 200);
+  /** @type {string[]} */
+  const titles = [];
+  for (let i = 0; i < sections.length; i += 8) {
+    const batch = await Promise.all(
+      sections.slice(i, i + 8).map(async (/** @type {any} */ s) => {
+        try {
+          return ((await s.createDocument()).title ?? '').replace(/\s+/g, ' ').trim();
+        } catch {
+          return '';
+        }
+      })
+    );
+    titles.push(...batch);
+  }
+  /** @type {{ label: string, href: string }[]} */
+  const items = [];
+  let before = '';
+  sections.forEach((/** @type {any} */ s, /** @type {number} */ i) => {
+    // A chapter split over two files has the same title twice, and is listed once.
+    if (!titles[i] || titles[i] === before) return;
+    before = titles[i];
+    items.push({ label: titles[i], href: s.id });
+  });
+  return new Set(items.map((x) => x.label)).size >= 3 ? items : null;
+}
+
+async function contentsFor(/** @type {any} */ book) {
+  const known = contentsCache.get(book);
+  if (known) return known;
+  const own = book.toc ?? [];
+  /** @type {{ items: any[], source: string }} */
+  let found = { items: own, source: 'toc' };
+  if (countEntries(own) < 2) {
+    const page = await contentsFromPage(book);
+    const titles = page ? null : await contentsFromTitles(book);
+    found = page ? { items: page, source: 'page' } : titles ? { items: titles, source: 'titles' } : { items: [], source: 'toc' };
+  }
+  contentsCache.set(book, found);
+  return found;
+}
+
+async function openToc() {
+  if (!view || changingChapter || tocBusy) return;
+  tocBusy = true;
+  try {
+    const { items, source } = await contentsFor(view.book);
+    // Something else may have taken the screen while the book was being read.
+    if (!view || pickerOpen || outside) return;
+    if (panelOpen) panelOpen = false;
+    tocItems = items;
+    tocSource = source;
+    tocCurrent = source === 'toc' ? (view.lastLocation?.tocItem?.href ?? '') : '';
+    tocPath = view.book.sections?.[view.renderer.getContents()[0]?.index ?? 0]?.id ?? '';
+    tocOpen = true;
+  } finally {
+    tocBusy = false;
+  }
+}
+
+async function closeToc() {
+  tocOpen = false;
+  await tick();
+  readingEl?.focus();
+}
+
+// A jump from here goes the way a link does, so Back (C) can return to where it was left.
+async function pickToc(/** @type {string} */ href) {
+  tocOpen = false;
+  await followLink(href, { back: false });
+  readingEl?.focus();
+}
+
 // ---- Opening another book (Ctrl+O)
 
 function openPicker() {
   if (panelOpen) panelOpen = false;
+  tocOpen = false;
   pickerError = '';
   pickerOpen = true;
 }
@@ -1419,6 +1628,7 @@ async function showBook() {
     invoke('reader_settings').then((s) => (settings = /** @type {any} */ (s))).catch(() => {}),
   ]);
   appliedStep = settings.font_step;
+  appliedLine = settings.line_step;
 
   exits.clear();
   trails.clear();
@@ -1435,6 +1645,7 @@ async function showBook() {
   view.addEventListener('load', (/** @type {any} */ e) => {
     const doc = e.detail.doc;
     applyFont(doc);
+    applyLineSpacing(doc);
     layoutFigures(doc);
     // The book's own fonts can arrive later and move every line.
     doc.fonts?.ready.then(() => {
@@ -1464,7 +1675,7 @@ async function showBook() {
   });
   readingEl.append(view);
   await view.open(book);
-  view.renderer.setStyles?.('::selection { background: #F7C7CE !important; }');
+  view.renderer.setStyles?.('::selection { background: #F7C7CE !important; } :where(html) { line-height: var(--pandora-normal, normal); }');
   shownTwoUp = wantTwo();
   applyLayout();
   try {
@@ -1540,6 +1751,9 @@ onMount(() => {
         onClose={closePicker}
       />
     {/if}
+    {#if tocOpen}
+      <ReaderToc toc={tocItems} current={tocCurrent} currentPath={tocPath} source={tocSource} onPick={pickToc} onClose={closeToc} />
+    {/if}
     {#if cutoff > 0}
       <div class="cutoff" style:left="{inset.left}px" style:right="{inset.right}px" style:bottom="{inset.bottom}px" style:height="{cutoff}px"></div>
     {/if}
@@ -1568,7 +1782,7 @@ onMount(() => {
   <!-- Opens and closes by growing and shrinking, the same glide as the edit dialog's side panels. -->
   <div class="panel-slot" style:height="{panelOpen ? panelHeight : 0}px" inert={!panelOpen}>
     <div bind:clientHeight={panelHeight}>
-      <ReaderSettings open={panelOpen} padding={settings.padding} twoColumns={settings.two_columns} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} />
+      <ReaderSettings open={panelOpen} padding={settings.padding} twoColumns={settings.two_columns} lineStep={settings.line_step} lineMin={LINE_STEP_MIN} lineMax={LINE_STEP_MAX} onLineStep={stepSpacing} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} />
     </div>
   </div>
 </div>

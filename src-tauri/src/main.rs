@@ -5,6 +5,7 @@
 mod library;
 mod reader;
 mod restore;
+mod compat;
 
 use std::sync::Mutex;
 use tauri::State;
@@ -250,6 +251,7 @@ async fn save_metadata_batch(
         check_edit(&it.edit)
             .map_err(|message| library::BatchError { book_id: Some(it.book_id), message })?;
     }
+    with_conn(&state, |conn| compat::check_write_support(conn)).map_err(plain)?;
     backup_once(&app, &state).map_err(plain)?;
     let path = get_path(&state).map_err(plain)?;
     let app_for_log = app.clone();
@@ -393,6 +395,16 @@ fn save_reader_position(app: tauri::AppHandle, key: String, position: reader::Po
     reader::set_position(&app, key, position)
 }
 
+/// Whether this library can be edited. Pandora only writes to database layouts it has been tested
+/// against. Any other library still opens, for browsing and reading.
+#[tauri::command]
+fn library_status(state: State<AppState>) -> Result<compat::LibraryStatus, String> {
+    with_conn(&state, |conn| {
+        let status = compat::status(conn);
+        Ok(status)
+    })
+}
+
 /// The backups of the open library that a restore can go back to.
 #[tauri::command(async)]
 fn list_backups(app: tauri::AppHandle, state: State<AppState>) -> Result<Vec<restore::BackupInfo>, String> {
@@ -410,6 +422,7 @@ async fn restore_backup(
 ) -> Result<restore::RestoreReport, String> {
     let library = get_path(&state)?;
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join("backups");
+    with_conn(&state, |conn| compat::check_write_support(conn))?;
     // Windows will not replace a file that is open, so Pandora lets go of its own copy first.
     *state.conn.lock().unwrap() = None;
     let for_restore = library.clone();
@@ -469,6 +482,7 @@ fn main() {
             get_comments,
             get_next_series_index,
             save_metadata_batch,
+            library_status,
             list_backups,
             restore_backup,
             get_custom_editor,

@@ -10,6 +10,7 @@ fn main() {
         "get_next_series_index",
         "save_metadata_batch",
         "list_backups",
+        "library_status",
         "restore_backup",
         "get_custom_editor",
         "get_edit_extras",
