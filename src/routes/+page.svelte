@@ -7,6 +7,7 @@ import { onMount, untrack } from 'svelte';
 import PreviewPanel from '../lib/PreviewPanel.svelte';
 import EditMetadataModal from '../lib/EditMetadataModal.svelte';
 import RestoreDialog from '../lib/RestoreDialog.svelte';
+import ExportDialog from '../lib/ExportDialog.svelte';
 import BookList from '../lib/BookList.svelte';
 import StatusBar from '../lib/StatusBar.svelte';
 import { sortBooks } from '../lib/bookSort.js';
@@ -32,6 +33,9 @@ let selectedBook = $state(null);
 let sessionBooks = $state([]);
 let editIndex = $state(-1);
 let restoreOpen = $state(false);
+let exportOpen = $state(false);
+let exportIds = $state([]);
+let exportTitle = $state('');
 let libraryStatus = $state({ writable: true, reason: '', schema: 0 });
 let staged = $state([]);
 let sessionUi = $state({ customOpen: false, coverOpen: false });
@@ -163,7 +167,7 @@ onMount(() => {
       return;
     }
     // V opens the selected book, unless something is being typed or edited.
-    const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName));
+    const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || !!e.target.closest('dialog'));
     if (e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing && editIndex < 0) {
       e.preventDefault();
       previewPanel?.openBook();
@@ -400,6 +404,16 @@ function openEditor() {
   loadSessionNames();
 }
 
+// Exports the books that are selected, or the one shown in the preview if only one is.
+function openExport() {
+  if (!libraryLoaded || !selectedBook) return;
+  const picked = books.filter((b) => selectedIds.has(b.id));
+  const list = picked.length ? picked : [selectedBook];
+  exportIds = list.map((b) => b.id);
+  exportTitle = list[0].title;
+  exportOpen = true;
+}
+
 function quitApp() {
   getCurrentWindow().destroy();
 }
@@ -594,6 +608,9 @@ async function openLibrary() {
 {#if restoreOpen}
   <RestoreDialog onClose={() => (restoreOpen = false)} onRestored={handleRestored} />
 {/if}
+{#if exportOpen}
+  <ExportDialog ids={exportIds} title={exportTitle} onClose={() => (exportOpen = false)} />
+{/if}
 <div class="frame" inert={editingBook != null || restoreOpen}>
   <TopBar bind:searchValue={searchTerm} onSearch={handleSearch} suggest={suggestSearch} onSearchFocus={ensureSuggestIndex} />
   <div class="body-row">
@@ -614,7 +631,7 @@ async function openLibrary() {
         onpointerdown={startDrag}
         onkeydown={handleResizerKeydown}
       ></div>
-      <BookList {books} selectedId={selectedBook?.id} {selectedIds} {sort} {config} onConfig={setConfig} {catalog} {extra} onSort={handleSort} onSelection={handleSelection} onOpen={() => previewPanel?.openBook()} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
+      <BookList {books} selectedId={selectedBook?.id} {selectedIds} {sort} {config} onConfig={setConfig} {catalog} {extra} onSort={handleSort} onSelection={handleSelection} onOpen={() => previewPanel?.openBook()} onExport={openExport} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
     </div>
   </div>
   <StatusBar sortedBy={columnLabel(sort.key, catalog) + (sort.dir === 'desc' ? ', descending' : '')} libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} notice={libraryStatus.writable ? '' : libraryStatus.reason} />

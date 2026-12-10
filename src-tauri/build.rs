@@ -12,6 +12,8 @@ fn main() {
         "list_backups",
         "get_custom_columns",
         "get_column_values",
+        "export_plan",
+        "export_books",
         "library_status",
         "restore_backup",
         "get_custom_editor",

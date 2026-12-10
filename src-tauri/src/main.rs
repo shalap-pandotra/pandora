@@ -7,6 +7,7 @@ mod reader;
 mod restore;
 mod compat;
 mod columns;
+mod export;
 
 use std::sync::Mutex;
 use tauri::State;
@@ -97,6 +98,30 @@ fn get_comments(book_id: i64, state: State<AppState>) -> Result<Option<String>, 
 fn get_books_filtered(filter: library::BookFilter, state: State<AppState>) -> Result<Vec<library::Book>, String> {
     let path = get_path(&state)?;
     with_conn(&state, |conn| library::list_books(conn, &path, &filter).map_err(|e| e.to_string()))
+}
+
+#[tauri::command(async)]
+fn export_plan(ids: Vec<i64>, options: export::ExportOptions, state: State<AppState>) -> Result<export::PlanReport, String> {
+    let library = get_path(&state)?;
+    with_conn(&state, |conn| Ok(export::plan(conn, &library, &ids, &options)))
+}
+
+#[tauri::command]
+async fn export_books(
+    app: tauri::AppHandle,
+    ids: Vec<i64>,
+    options: export::ExportOptions,
+    state: State<'_, AppState>,
+) -> Result<export::ExportReport, String> {
+    let library = get_path(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = library::open_library(&library).map_err(|e| e.to_string())?;
+        export::run(&conn, &library, &ids, &options, |done, total| {
+            let _ = app.emit("export-progress", serde_json::json!({ "done": done, "total": total }));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn backup_once(app: &tauri::AppHandle, state: &State<AppState>) -> Result<(), String> {
@@ -493,6 +518,8 @@ fn main() {
             get_comments,
             get_custom_columns,
             get_column_values,
+            export_plan,
+            export_books,
             get_next_series_index,
             save_metadata_batch,
             library_status,

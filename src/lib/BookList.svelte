@@ -13,6 +13,7 @@ let {
   onSort,
   onSelection,
   onOpen,
+  onExport,
   config,
   onConfig,
   catalog,
@@ -38,7 +39,7 @@ const tools = [
   // { label: 'Remove books', path: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6' },
   { label: 'Edit metadata', path: 'M4 20h4L19 9a2.1 2.1 0 00-3-3L5 17zM14.5 7.5l3 3', needsWrite: true, run: () => onEdit?.() },
   // { label: 'Convert books', path: 'M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4' },
-  // { label: 'Save to disk', path: 'M5 3h11l4 4v13a1 1 0 01-1 1H5a1 1 0 01-1-1V4a1 1 0 011-1zM8 3v5h7V3M7 21v-7h10v7' },
+  { label: 'Export books', path: 'M5 3h11l4 4v13a1 1 0 01-1 1H5a1 1 0 01-1-1V4a1 1 0 011-1zM8 3v5h7V3M7 21v-7h10v7', run: () => onExport?.() },
   // { label: 'Connect / share', path: 'M15 5a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 19a3 3 0 1 0 6 0a3 3 0 1 0-6 0M8.6 13.5l6.8 4M15.4 6.5l-6.8 4' },
   { label: 'Restore from backup', path: 'M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2', needsWrite: true, run: () => onRestore?.() }
 ];
