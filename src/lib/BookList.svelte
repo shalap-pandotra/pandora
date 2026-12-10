@@ -1,8 +1,28 @@
 <script>
 import { convertFileSrc } from '@tauri-apps/api/core';
 import VirtualGrid from './VirtualGrid.svelte';
+import BookTable from './BookTable.svelte';
+import ColumnsDialog from './ColumnsDialog.svelte';
+import { loadView, saveView } from './columns.js';
 
-let { books = [], selectedId = null, onSelectBook, onEdit, onRestore, editingOff = '', height = 224 } = $props();
+let {
+  books = [],
+  selectedId = null,
+  selectedIds = new Set(),
+  sort,
+  onSort,
+  onSelection,
+  onOpen,
+  config,
+  onConfig,
+  catalog,
+  extra = {},
+  onSelectBook,
+  onEdit,
+  onRestore,
+  editingOff = '',
+  height = 224
+} = $props();
 
 // The card the arrow keys carry on from. It follows the selected book, so tabbing into the grid
 // lands on the book shown in the preview.
@@ -23,8 +43,16 @@ const tools = [
   { label: 'Restore from backup', path: 'M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2', needsWrite: true, run: () => onRestore?.() }
 ];
 
-// Grid or table. Only the grid is drawn so far.
-let view = $state('grid');
+// Grid or table. The choice is remembered.
+let view = $state(loadView());
+/** @param {string} next */
+function setView(next) {
+  view = next;
+  saveView(next);
+}
+
+// Which columns the table shows is kept by the page, because sorting and loading the columns' values need it.
+let columnsOpen = $state(false);
 </script>
 
 <div class="strip" style="height: {height}px;">
@@ -40,32 +68,41 @@ let view = $state('grid');
       </div>
     {/each}
     <div class="spacer"></div>
-    <!-- Hidden until the table view is built. To bring the switch back, delete this comment's start and its end a few lines below.
     <div class="view-switch" role="group" aria-label="View">
-      <button type="button" class="zen-btn view-btn" class:on={view === 'grid'} aria-pressed={view === 'grid'} aria-label="Grid view" onclick={() => (view = 'grid')}>
+      <button type="button" class="zen-btn view-btn" class:on={view === 'grid'} aria-pressed={view === 'grid'} aria-label="Grid view" onclick={() => setView('grid')}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" /></svg>
       </button>
-      <button type="button" class="zen-btn view-btn" class:on={view === 'table'} aria-pressed={view === 'table'} aria-label="Table view" onclick={() => (view = 'table')}>
+      <button type="button" class="zen-btn view-btn" class:on={view === 'table'} aria-pressed={view === 'table'} aria-label="Table view" onclick={() => setView('table')}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M3 14.5h18M9.5 5v14" /></svg>
       </button>
-     </div>
-    -->
+    </div>
   </div>
 
-  <div class="scroller">   <VirtualGrid items={books} itemWidth={78} itemHeight={131} gap={16} bind:active onMove={(_at, book) => onSelectBook?.(book)}>
-      {#snippet cell(book, index, tabindex)}
-        <button type="button" class="zen-btn zen-card card" data-index={index} {tabindex} onclick={() => onSelectBook?.(book)}>
-          {#if book.cover_path}
-            <img class="cover" src={convertFileSrc(book.cover_path) + '?v=' + book.cover_version} alt={book.title} loading="lazy" />
-          {:else}
-            <div class="cover fallback"></div>
-          {/if}
-          <div class="title">{book.title}</div>
-        </button>
-      {/snippet}
-    </VirtualGrid>
-  </div>
+  {#if view === 'grid'}
+    <div class="scroller">
+      <VirtualGrid items={books} itemWidth={78} itemHeight={131} gap={16} bind:active onMove={(_at, book) => onSelectBook?.(book)}>
+        {#snippet cell(book, index, tabindex)}
+          <button type="button" class="zen-btn zen-card card" data-index={index} {tabindex} onclick={() => onSelectBook?.(book)}>
+            {#if book.cover_path}
+              <img class="cover" src={convertFileSrc(book.cover_path) + '?v=' + book.cover_version} alt={book.title} loading="lazy" />
+            {:else}
+              <div class="cover fallback"></div>
+            {/if}
+            <div class="title">{book.title}</div>
+          </button>
+        {/snippet}
+      </VirtualGrid>
+    </div>
+  {:else}
+    <div class="scroller table-scroller">
+      <BookTable {books} {selectedId} {selectedIds} {sort} {onSort} {onSelection} {onOpen} {config} {onConfig} {catalog} {extra} onAddColumns={() => (columnsOpen = true)} />
+    </div>
+  {/if}
 </div>
+
+{#if columnsOpen}
+  <ColumnsDialog {config} {onConfig} {catalog} onClose={() => (columnsOpen = false)} />
+{/if}
 
 <style>
 .strip {
@@ -93,6 +130,11 @@ let view = $state('grid');
   overflow-x: hidden;
   padding: 14px 24px 16px;
 }
+/* The table has its own header and rows, so it takes the whole area and scrolls both ways. */
+.scroller.table-scroller {
+  overflow: auto;
+  padding: 0;
+}
 .spacer { flex: 1; }
 .tool-wrap { position: relative; }
 .tool {
@@ -103,7 +145,7 @@ let view = $state('grid');
 .tool:hover { background: #F7C7CE; }
 .tool:disabled { opacity: 0.35; cursor: default; }
 .tool:disabled:hover { background: none; }
-.tool svg, .tool svg path { stroke-width: 2px !important; }
+.tool svg, .tool svg path, .view-btn svg, .view-btn svg path { stroke-width: 2px !important; }
 .tip {
   position: absolute; left: 0; top: 40px; z-index: 6;
   display: none; white-space: nowrap; pointer-events: none;
@@ -111,7 +153,6 @@ let view = $state('grid');
   background: var(--zen-ink); color: #FFFFFF; font-size: 12px;
 }
 .tool-wrap:hover .tip, .tool-wrap:has(.tool:focus-visible) .tip { display: block; }
-/* Hidden together with the view switch, until the table view is built.
 .view-switch {
   display: flex; box-sizing: border-box; height: 32px;
   border: 1px solid var(--zen-border); border-radius: 2px;
@@ -124,7 +165,6 @@ let view = $state('grid');
 }
 .view-btn + .view-btn { border-left: 1px solid var(--zen-border); }
 .view-btn.on { background: var(--zen-red); color: #FFFFFF; }
-*/
 .card { display: flex; flex-direction: column; gap: 6px; border-radius: 2px !important; }
 .card:focus { outline: none; background: #F7C7CE; }
 .cover { width: 100%; aspect-ratio: 2/3; border-radius: 2px; box-shadow: 0 3px 8px rgba(27,28,30,0.12); object-fit: cover; }

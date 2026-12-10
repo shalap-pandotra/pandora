@@ -55,7 +55,7 @@ async function restore() {
     report = await invoke('restore_backup', { file: chosen.file });
     step = 'done';
   } catch (e) {
-    error = String(e?.message ?? e);
+    error = String(/** @type {any} */ (e)?.message ?? e);
     step = 'confirm';
   }
 }

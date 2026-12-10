@@ -14,7 +14,7 @@ export function firstLetter(text) {
  * @param {number} minGroup
  * @returns {{ label: string, rows: T[] }[]}
  */
-export function letterGroups(rows, keyOf = (r) => r.sort || r.name, minGroup = 5) {
+export function letterGroups(rows, keyOf = (/** @type {any} */ r) => r.sort || r.name, minGroup = 5) {
   const sorted = rows.slice().sort((a, b) => collator.compare(keyOf(a), keyOf(b)));
   const letters = sorted.map((r) => firstLetter(keyOf(r)));
 

@@ -888,6 +888,13 @@ export class Paginator extends HTMLElement {
             return this.#scrollTo(offset, reason)
         }
         const offset = this.#getRectMapper()(rect).left
+        // PANDORA: once pages have been slid by columns, a position keeps its column and is not
+        // rounded to a whole spread.
+        const limits = this.#slid ? this.#columnLimits() : null
+        if (limits) {
+            const to = Math.max(0, Math.min(limits.last, Math.floor(offset / limits.step)))
+            return this.#scrollTo((this.#rtl ? -1 : 1) * (this.size + to * limits.step), reason)
+        }
         return this.#scrollToPage(Math.floor(offset / this.size) + (this.#rtl ? -1 : 1), reason)
     }
     async #scrollTo(offset, reason, smooth) {
@@ -1048,6 +1055,102 @@ export class Paginator extends HTMLElement {
         const page = this.page + 1
         const pages = this.pages
         return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
+    }
+    async scrollColumns(n) {
+        if (this.scrolled || this.#vertical || !this.#view) return null
+        if (this.#locked) return 0
+        const { size, start } = this
+        const rtl = this.#rtl
+        const doc = this.#view.document
+        const css = doc.documentElement.style
+        const columnWidth = parseFloat(css.getPropertyValue('column-width'))
+        const gap = parseFloat(css.getPropertyValue('column-gap'))
+        if (!columnWidth || isNaN(gap)) return null
+        const columns = Math.max(1, Math.round(size / (columnWidth + gap)))
+        const step = size / columns
+        const range = doc.createRange()
+        range.selectNodeContents(doc.body)
+        const rect = range.getBoundingClientRect()
+        const root = doc.documentElement.getBoundingClientRect()
+        const reach = rtl ? root.right - rect.left : rect.right - root.left
+        const last = Math.max(0, Math.ceil((reach - size) / step - 0.01))
+        const here = Math.round((start - size) / step)
+        if (to === here) return 0
+        this.#locked = true
+        try {
+            await this.#scrollTo((rtl ? -1 : 1) * (size + to * step), 'page', true)
+            if (!this.hasAttribute('animated')) await wait(100)
+        } finally {
+            this.#locked = false
+        }
+        return to - here
+    }
+    // PANDORA: the pieces that let pages be moved by columns. #slid is set once that has happened.
+    // From then on foliate keeps a position in its column when it lays out again, instead of
+    // rounding it to a whole spread.
+    #slid = false
+    // The width of one page, and the last window of columns worth going to, or null where columns
+    // do not apply here (scrolled flow, vertical text).
+    #columnLimits() {
+        if (this.scrolled || this.#vertical || !this.#view) return null
+        const doc = this.#view.document
+        if (!doc?.body) return null
+        const css = doc.documentElement.style
+        const columnWidth = parseFloat(css.getPropertyValue('column-width'))
+        const gap = parseFloat(css.getPropertyValue('column-gap'))
+        if (!columnWidth || isNaN(gap)) return null
+        const { size } = this
+        const step = size / Math.max(1, Math.round(size / (columnWidth + gap)))
+        // The last window has the last page on the left, and a blank beside it.
+        const last = Math.max(0, Math.floor(this.#contentReach(doc) / step))
+        return { step, last }
+    }
+    // How far the content reaches along the columns: the far edge of the last text or picture, not of
+    // the last box, so an empty element at the end of a chapter does not count as a page.
+    #contentReach(doc) {
+        const root = doc.documentElement.getBoundingClientRect()
+        const far = rect => this.#rtl ? root.right - rect.left : rect.right - root.left
+        const range = doc.createRange()
+        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+        let node = doc.body
+        while (node.lastChild) node = node.lastChild
+        walker.currentNode = node
+        for (let i = 0; node && i < 500; i++, node = walker.previousNode()) {
+            if (node.nodeType === 3) {
+                if (!/\S/.test(node.nodeValue)) continue
+                range.selectNodeContents(node)
+            } else if (node.matches?.('img, svg, video, audio, canvas, iframe, object, embed, hr')) {
+                range.selectNode(node)
+            } else continue
+            const rect = range.getBoundingClientRect()
+            if (rect.width || rect.height) return far(rect)
+        }
+        range.selectNodeContents(doc.body)
+        return far(range.getBoundingClientRect())
+    }
+    // Moves by columns, one page of a spread at a time, where next() and prev() only turn a whole
+    // spread. It goes through #scrollTo, so foliate's anchor and its relocate event stay right.
+    // Returns how many columns it moved: 0 at the first or last page of the chapter, and null when
+    // columns do not apply here.
+    async scrollColumns(n) {
+        const limits = this.#columnLimits()
+        if (!limits) return null
+        if (this.#locked) return 0
+        this.#slid = true
+        const { step, last } = limits
+        const { size, start } = this
+        const here = Math.round((start - size) / step)
+        if (n > 1 && here >= last - 1) return 0
+        const to = Math.max(0, Math.min(last, here + n))
+        if (to === here) return 0
+        this.#locked = true
+        try {
+            await this.#scrollTo((this.#rtl ? -1 : 1) * (size + to * step), 'page', true)
+            if (!this.hasAttribute('animated')) await wait(100)
+        } finally {
+            this.#locked = false
+        }
+        return to - here
     }
     get atStart() {
         return this.#adjacentIndex(-1) == null && this.page <= 1

@@ -168,7 +168,7 @@ function readMore() {
     class="link-preview"
     class:outside={box.kind === 'outside'}
     class:pinned={box.pinned}
-    dir={box.dir ?? 'ltr'}
+    dir={box.dir === 'rtl' ? 'rtl' : 'ltr'}
     role="tooltip"
     style:left={box.pinned ? null : `${box.x}px`}
     style:top={box.pinned || box.above ? null : `${box.y}px`}

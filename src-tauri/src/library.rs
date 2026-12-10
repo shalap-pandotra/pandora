@@ -16,6 +16,8 @@ pub struct Book {
     pub cover_path: Option<String>,
     pub cover_version: i64,
     pub rating: Option<i64>,
+    pub title_sort: String,
+    pub author_sort: String,
 }
 
 #[derive(Serialize)]
@@ -1700,7 +1702,8 @@ pub fn list_books(conn: &Connection, library_path: &str, filter: &BookFilter) ->
             WHERE btl.book = b.id) as tags_concat,
             (SELECT r.rating FROM ratings r
             JOIN books_ratings_link brl ON brl.rating = r.id
-            WHERE brl.book = b.id) as rating
+            WHERE brl.book = b.id) as rating,
+            b.sort, b.author_sort
             FROM books b"
     );
 
@@ -1781,6 +1784,8 @@ pub fn list_books(conn: &Connection, library_path: &str, filter: &BookFilter) ->
             authors,
             series: row.get(6)?,
             rating: row.get(8)?,
+            title_sort: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+            author_sort: row.get::<_, Option<String>>(10)?.unwrap_or_default(),
             cover_path,
             cover_version,
             tags,

@@ -59,7 +59,7 @@ function chapterDoc(book, index) {
   if (!found) {
     found = Promise.resolve(book.sections[index].createDocument());
     docs.set(index, found);
-    if (docs.size > 6) docs.delete(docs.keys().next().value);
+    if (docs.size > 6) docs.delete(/** @type {number} */ (docs.keys().next().value));
   }
   return found;
 }

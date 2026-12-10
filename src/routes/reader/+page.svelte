@@ -961,35 +961,6 @@ async function followLink(/** @type {string} */ href, { back = true } = {}) {
   syncLayout();
 }
 
-/** With two columns, a note reached by a link shows alone: nothing before it, nothing after it. */
-async function focusNoteAt(/** @type {string} */ href) {
-  const doc = currentDoc();
-  const el = doc && view?.book.resolveHref?.(href)?.anchor?.(doc);
-  if (!el) return;
-  const undo = focusNote(doc, el);
-  if (!undo) return;
-  undoFocus = undo;
-  focusHref = href;
-  view.renderer.render();
-  await view.goTo(href);
-}
-
-/** Brings back the page around a note that was shown alone. */
-async function unfocusNote(/** @type {boolean} */ backToNote = true) {
-  const undo = undoFocus;
-  if (!undo) return false;
-  undoFocus = null;
-  try {
-    undo();
-    view?.renderer.render();
-    if (backToNote && focusHref) await view?.goTo(focusHref);
-  } catch (e) {
-    console.error('Could not bring the page back:', e);
-  }
-  return true;
-}
-
-
 async function goBack() {
   if (!backSpot || !view || changingChapter) return;
   const spot = backSpot;
@@ -1103,9 +1074,8 @@ async function changeChapter(/** @type {number} */ dir) {
   syncLayout();
 }
 
-/** One stop on: a line, or a turn to or from a picture. */
 function stepLine(/** @type {number} */ dir) {
-  if (twoUp()) return turnSpread(dir);
+  if (twoUp()) return turnPage(dir);
   const doc = currentDoc();
   const el = doc && scrollerOf(doc);
   if (!doc?.body || !el || changingChapter) return;
@@ -1139,9 +1109,8 @@ function trailHere(/** @type {Document} */ doc, /** @type {number} */ s) {
   return t;
 }
 
-/** One screen of lines on, never passing over a picture without stopping on it. */
 function stepScreen(/** @type {number} */ dir) {
-  if (twoUp()) return turnSpread(dir);
+  if (twoUp()) return turnPage(dir, 2);
   const doc = currentDoc();
   const el = doc && scrollerOf(doc);
   if (!doc?.body || !el || changingChapter) return;
@@ -1286,9 +1255,9 @@ function onKey(/** @type {KeyboardEvent} */ e) {
   /** @type {Record<string, () => void>} */
   const moves = {
     ' ': () => stepScreen(e.shiftKey ? -1 : 1),
-    ArrowRight: () => stepScreen(1),
+    ArrowRight: () => (twoUp() ? turnPage(1) : stepScreen(1)),
     PageDown: () => stepScreen(1),
-    ArrowLeft: () => stepScreen(-1),
+    ArrowLeft: () => (twoUp() ? turnPage(-1) : stepScreen(-1)),
     PageUp: () => stepScreen(-1),
     ArrowDown: () => stepLine(1),
     ArrowUp: () => stepLine(-1),
@@ -1343,8 +1312,6 @@ function onWheel(/** @type {WheelEvent} */ e) {
   }
 }
 
-// With two columns, a wheel notch turns a spread. A touchpad gesture turns one spread,
-// however long its momentum runs: the gesture ends once the touchpad has been quiet briefly.
 const TOUCHPAD_SPREAD = 60; // px of touchpad travel per spread
 const GESTURE_QUIET = 160; // ms
 let gestureTurned = false;
@@ -1357,16 +1324,15 @@ function wheelSpread(/** @type {number} */ delta) {
     wheelTravel = 0;
     gestureTurned = false;
   }, GESTURE_QUIET);
-  if (Math.abs(delta) >= WHEEL_NOTCH) return turnSpread(Math.sign(delta));
+  if (Math.abs(delta) >= WHEEL_NOTCH) return turnPage(Math.sign(delta));
   if (gestureTurned) return;
   if (Math.sign(delta) !== Math.sign(wheelTravel)) wheelTravel = 0;
   wheelTravel += delta;
   if (Math.abs(wheelTravel) < TOUCHPAD_SPREAD) return;
   gestureTurned = true;
-  turnSpread(Math.sign(wheelTravel));
+  turnPage(Math.sign(wheelTravel));
 }
 
-/** The next (1) or previous (-1) spread. foliate carries on into the next chapter itself. */
 function turnSpread(/** @type {number} */ dir) {
   const r = view?.renderer;
   // At either end of the book, nothing: foliate cannot go on from there.
@@ -1375,12 +1341,22 @@ function turnSpread(/** @type {number} */ dir) {
   return dir > 0 ? r.next() : r.prev();
 }
 
-// ---- Table of contents (T)
-
-// A book's own table of contents is used when it has one worth using. Many converted books carry a
-// stub with a single entry. Then the list is rebuilt from the book itself: first from a contents page
-// (a short page near the front or the back that is mostly links into the book), else from the titles
-// of its sections. What was found is remembered for the book.
+/**
+ * One page on (1) or back (-1) with two columns, or `columns` pages at once. A page is one column
+ * of a spread, so the pair slides along: pages 1 and 2, then 2 and 3. foliate only turns whole
+ * spreads, so the sliding is the scrollColumns method added to its paginator. At the first or last
+ * page of a chapter there is nothing left to slide, and the neighbouring chapter opens at its
+ * first spread, or at its last two pages, instead.
+ */
+async function turnPage(/** @type {number} */ dir, columns = 1) {
+  const r = view?.renderer;
+  if (!r || changingChapter) return;
+  holdSaves = false;
+  const moved = await r.scrollColumns?.(dir * columns);
+  if (moved == null) return turnSpread(dir); // not available here: a whole spread, as before
+  if (moved !== 0) return;
+  await turnSpread(dir);
+}
 const contentsCache = new WeakMap();
 
 const countEntries = (/** @type {any[] | undefined} */ items) =>

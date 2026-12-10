@@ -3,18 +3,31 @@ import '../lib/theme.css';
 import { invoke } from '@tauri-apps/api/core';
 import TopBar from '../lib/TopBar.svelte';
 import Sidebar from '../lib/Sidebar.svelte';
-import { onMount } from 'svelte';
+import { onMount, untrack } from 'svelte';
 import PreviewPanel from '../lib/PreviewPanel.svelte';
 import EditMetadataModal from '../lib/EditMetadataModal.svelte';
 import RestoreDialog from '../lib/RestoreDialog.svelte';
 import BookList from '../lib/BookList.svelte';
 import StatusBar from '../lib/StatusBar.svelte';
+import { sortBooks } from '../lib/bookSort.js';
+import { CATALOG, loadSort, saveSort, columnLabel, loadConfig, saveConfig, reconcile, customColumnDefs, findColumn, isRemote } from '../lib/columns.js';
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 let libraryPath = $state('');
 let libraryLoaded = $state(false);
 let books = $state([]);
+let selectedIds = $state.raw(new Set());
+let sort = $state(loadSort());
+let config = $state(loadConfig());
+let catalog = $state.raw(CATALOG);
+// The values of the extra columns, one map of book id to value per column. Read once per column.
+let extra = $state.raw({});
+/** @type {Map<string, Promise<void>>} */
+const loading = new Map();
+let extraGen = 0;
+let visibleKeys = $derived(config.order.filter((k) => !config.hidden.includes(k) && findColumn(catalog, k)));
+/** @type {any} */
 let selectedBook = $state(null);
 let sessionBooks = $state([]);
 let editIndex = $state(-1);
@@ -113,7 +126,6 @@ onMount(() => {
   function handleScroll(e) {
     const el = e.target;
     if (!(el instanceof HTMLElement)) return;
-    // A scroll with the pointer on the bar keeps it there, so the edge state is left as it was.
     showBar(el, state.get(el)?.edge ?? false);
   }
 
@@ -163,7 +175,7 @@ onMount(() => {
     }
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing && editIndex < 0) {
       e.preventDefault();
-      const search = document.getElementById('lib-search');
+      const search = /** @type {HTMLInputElement | null} */ (document.getElementById('lib-search'));
       const active = document.activeElement;
       searchReturnTo = active instanceof HTMLElement && active !== document.body ? active : null;
       search?.addEventListener('blur', () => (searchReturnTo = null), { once: true });
@@ -280,6 +292,61 @@ function suggestSearch(fragment) {
   return [...find(suggestIndex.titles, 'Title', 4), ...find(suggestIndex.authors, 'Author', 3), ...find(suggestIndex.tags, 'Tag', 3)];
 }
 
+// The library's own columns are read when it opens. The settings get any they have not seen, hidden.
+async function loadCatalog() {
+  let defs = [];
+  try {
+    defs = customColumnDefs(await invoke('get_custom_columns'));
+  } catch {}
+  catalog = [...CATALOG, ...defs];
+  const next = reconcile(config, catalog);
+  if (next !== config) {
+    config = next;
+    saveConfig(next);
+  }
+  // A custom column this library does not have cannot be sorted on, so Title is used for now.
+  if (!findColumn(catalog, sort.key)) sort = { key: 'title', dir: 'asc' };
+}
+
+function resetExtra() {
+  extraGen += 1;
+  loading.clear();
+  extra = {};
+}
+
+function ensureColumn(key) {
+  if (!isRemote(key) || key in extra) return Promise.resolve();
+  let pending = loading.get(key);
+  if (!pending) {
+    const gen = extraGen;
+    pending = invoke('get_column_values', { key })
+      .then((rows) => new Map(rows.map((r) => [r.book, r])), () => new Map())
+      .then((map) => {
+        if (gen !== extraGen) return;
+        extra = { ...extra, [key]: map };
+        if (sort.key === key) books = sortBooks(books, sort, extra);
+      })
+      .finally(() => {
+        if (gen === extraGen) loading.delete(key);
+      });
+    loading.set(key, pending);
+  }
+  return pending;
+}
+
+// Whatever the table shows gets its values read, and read again after a save or a restore.
+$effect(() => {
+  if (!libraryLoaded) return;
+  const keys = visibleKeys;
+  extra;
+  untrack(() => keys.forEach((k) => ensureColumn(k)));
+});
+
+function setConfig(next) {
+  config = next;
+  saveConfig(next);
+}
+
 async function refreshBooks(keepId = null) {
   const seq = ++requestSeq;
   const whole = isWholeLibrary(currentFilter);
@@ -289,9 +356,12 @@ async function refreshBooks(keepId = null) {
     if (seq !== requestSeq) return; 
     if (whole) allBooks = result;
   }
-  books = result;
+  await ensureColumn(sort.key);
+  if (seq !== requestSeq) return;
+  books = sortBooks(result, sort, extra);
   if (whole && result !== suggestSource) buildSuggestIndex(result);
-  selectedBook = (keepId!== null && books.find((b) => b.id === keepId)) || (books.length ? books[0] : null);
+  selectedBook = (keepId !== null && books.find((b) => b.id === keepId)) || (books.length ? books[0] : null);
+  selectedIds = new Set(selectedBook ? [selectedBook.id] : []);
 }
 
 async function handleFilterChange(filter) {
@@ -372,8 +442,9 @@ async function handleSave(entry) {
   try {
     await invoke('save_metadata_batch', { items });
   } catch (e) {
-    const message = e?.message ?? String(e);
-    const at = e?.book_id != null ? sessionBooks.findIndex((b) => b.id === e.book_id) : -1;
+    const failure = /** @type {any} */ (e);
+    const message = failure?.message ?? String(e);
+    const at = failure?.book_id != null ? sessionBooks.findIndex((b) => b.id === failure.book_id) : -1;
     if (at >= 0 && at !== editIndex) {
       // Nothing was saved. Jump to the book that failed, so the error is shown next to it.
       sessionError = message;
@@ -384,6 +455,7 @@ async function handleSave(entry) {
   }
   closeEditor();
   sidebarVersion += 1;
+  resetExtra();
   allBooks = null; 
   await refreshBooks(current);
 }
@@ -392,12 +464,26 @@ async function handleSave(entry) {
 async function handleRestored() {
   restoreOpen = false;
   sidebarVersion += 1;
+  resetExtra();
   allBooks = null;
   await refreshBooks(selectedBook?.id ?? null);
 }
 
 function handleSelectBook(book) {
   selectedBook = book;
+  selectedIds = new Set([book.id]);
+}
+
+function handleSelection(ids, book) {
+  selectedIds = ids;
+  selectedBook = book;
+}
+
+async function handleSort(next) {
+  await ensureColumn(next.key);
+  sort = next;
+  saveSort(next);
+  books = sortBooks(books, next, extra);
 }
 
 function startDrag(e) {
@@ -480,6 +566,8 @@ async function openLibrary() {
   searchTerm = '';
   libraryLoaded = true;
   if (switching) sidebarVersion += 1;
+  resetExtra();
+  await loadCatalog();
   await refreshBooks();
 }
 
@@ -526,10 +614,10 @@ async function openLibrary() {
         onpointerdown={startDrag}
         onkeydown={handleResizerKeydown}
       ></div>
-      <BookList {books} selectedId={selectedBook?.id} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
+      <BookList {books} selectedId={selectedBook?.id} {selectedIds} {sort} {config} onConfig={setConfig} {catalog} {extra} onSort={handleSort} onSelection={handleSelection} onOpen={() => previewPanel?.openBook()} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
     </div>
   </div>
-  <StatusBar libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} notice={libraryStatus.writable ? '' : libraryStatus.reason} />
+  <StatusBar sortedBy={columnLabel(sort.key, catalog) + (sort.dir === 'desc' ? ', descending' : '')} libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} notice={libraryStatus.writable ? '' : libraryStatus.reason} />
 </div>
 
 <style>

@@ -9,9 +9,27 @@ import { tick } from 'svelte';
 // use, so it never falls back on the browser's own list of saved entries. Give it `options` (plain
 // strings), or a `source(fragment, text)` that returns strings or { text, hint, fill } objects.
 // With a `separator` the field holds several values, and the list works on the one being typed.
-let {
-  value = $bindable(''),
-  options = [],
+  /**
+   * @type {{
+   *   value?: string,
+   *   options?: string[],
+   *   source?: ((fragment: string, text: string) => any[]) | null,
+   *   separator?: string | null,
+   *   minLength?: number,
+   *   bare?: boolean,
+   *   class?: string,
+   *   onpick?: (item: any) => void,
+   *   onenter?: (e: KeyboardEvent) => void,
+   *   onkeydown?: (e: KeyboardEvent) => void,
+   *   onfocus?: (e: FocusEvent) => void,
+   *   onblur?: (e: FocusEvent) => void,
+   *   oninput?: (e: Event) => void,
+   *   [key: string]: any
+   * }}
+   */
+  let {
+    value = $bindable(''),
+    options = [],
   source = null,
   separator = null,
   minLength = 0,

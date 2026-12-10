@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the library window",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "opener:default",
@@ -21,6 +23,8 @@
     "allow-get-books-filtered",
     "allow-get-multi-text-columns",
     "allow-get-comments",
+    "allow-get-custom-columns",
+    "allow-get-column-values",
     "allow-get-next-series-index",
     "allow-save-metadata-batch",
     "allow-list-backups",

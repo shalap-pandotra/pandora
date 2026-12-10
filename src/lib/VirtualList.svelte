@@ -56,7 +56,7 @@
   <div class="vl-window" style="transform: translateY({start * itemHeight}px);">
     {#each items.slice(start, end) as item, i (start + i)}
       <div class="vl-row" style="height: {itemHeight}px;">
-        {@render row(item)}
+        {@render row(item, start + i)}
       </div>
     {/each}
   </div>

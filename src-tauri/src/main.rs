@@ -6,6 +6,7 @@ mod library;
 mod reader;
 mod restore;
 mod compat;
+mod columns;
 
 use std::sync::Mutex;
 use tauri::State;
@@ -75,6 +76,16 @@ fn get_tags(state: State<AppState>) -> Result<Vec<library::FilterRow>, String> {
 #[tauri::command]
 fn get_multi_text_columns(state: State<AppState>) -> Result<Vec<library::MultiTextColumn>, String> {
     with_conn(&state, |conn| library::list_multi_text_columns(conn).map_err(|e| e.to_string()))
+}
+
+#[tauri::command]
+fn get_custom_columns(state: State<AppState>) -> Result<Vec<columns::CustomColumnDef>, String> {
+    with_conn(&state, |conn| columns::custom_columns(conn).map_err(|e| e.to_string()))
+}
+
+#[tauri::command]
+fn get_column_values(key: String, state: State<AppState>) -> Result<Vec<columns::CellValue>, String> {
+    with_conn(&state, |conn| columns::values(conn, &key))
 }
 
 #[tauri::command]
@@ -480,6 +491,8 @@ fn main() {
             get_books_filtered,
             get_multi_text_columns,
             get_comments,
+            get_custom_columns,
+            get_column_values,
             get_next_series_index,
             save_metadata_batch,
             library_status,

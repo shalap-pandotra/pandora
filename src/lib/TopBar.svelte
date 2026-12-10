@@ -4,6 +4,7 @@ import Combobox from './Combobox.svelte';
 
 // Without a title this is the library's bar. A reader window passes the book's title,
 // shown in place of the name, with the same slim bar and window controls.
+/** @type {{ title?: string | null, searchValue?: string, onSearch?: (term: string) => void, suggest?: (fragment: string, text: string) => { text: string, hint?: string }[], onSearchFocus?: () => void }} */
 let { title = null, searchValue = $bindable(''), onSearch, suggest = () => [], onSearchFocus } = $props();
 
 const appWindow = getCurrentWindow();
@@ -122,7 +123,7 @@ colour never reaches them. */
 }
 .sep::before {
   content: "";
-  width: 0.5px; height: 60%;
-  background: var(--zen-border);
+  width: 0; height: 60%;
+  border-left: 1px solid var(--zen-border);
 }
 </style>

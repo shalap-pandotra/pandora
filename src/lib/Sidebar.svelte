@@ -13,6 +13,7 @@ let activeSeries = $state(null);
 let activeTag = $state(null);
 let multiTextColumns = $state([]);
 let expandedNodes = $state(new Set());
+/** @type {{ columnId: any, valueId: any } | null} */
 let activeCustomValue = $state(null); // { columnId, valueId } or null
 // Every filter section starts collapsed.
 let authorsExpanded = $state(false);
@@ -88,8 +89,9 @@ $effect(() => {
   invoke('get_multi_text_columns').then((r) => {
     multiTextColumns = r;
     if (activeCustomValue !== null) {
-      const col = r.find((c) => c.id === activeCustomValue.columnId);
-      if (!col || !col.values.some((v) => v.id === activeCustomValue.valueId)) {
+      const picked = activeCustomValue;
+      const col = r.find((c) => c.id === picked.columnId);
+      if (!col || !col.values.some((v) => v.id === picked.valueId)) {
         activeCustomValue = null;
         emitFilter();
       }

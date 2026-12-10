@@ -36,6 +36,7 @@ let quitting = $state(false);
 // svelte-ignore state_referenced_locally
 let lastQuit = quitRequest;
 let keepBtn = $state();
+/** @type {{ action: string, path?: string, preview?: any } | null} */
 let coverEdit = $state(null);
 let coverError = $state('');
 let coverBusy = $state(false);
@@ -258,7 +259,7 @@ async function loadForm() {
     if (draft) restoreDraft(draft);
     loaded = true;
   } catch (e) {
-    error = e?.message ?? String(e);
+    error = /** @type {any} */ (e)?.message ?? String(e);
   }
 }
 
@@ -298,8 +299,9 @@ function buildEdit(quiet = false) {
   if (idsText !== originalIds) {
     const parsed = parseIds(idsText);
     if (parsed.error) return fail(parsed.error);
-    const now = parsed.items.map((i) => `${i.type}:${i.val}`);
-    if (keyOf(now) !== keyOf(originalIdKeys)) edit.identifiers = parsed.items;
+    const items = parsed.items ?? [];
+    const now = items.map((i) => `${i.type}:${i.val}`);
+    if (keyOf(now) !== keyOf(originalIdKeys)) edit.identifiers = items;
   }
 
   // Capitalization counts as a change, because calibre renames the shared value everywhere.
@@ -380,7 +382,7 @@ async function save() {
   try {
     await onSave(entry);
   } catch (e) {
-    error = e?.message ?? String(e);
+    error = /** @type {any} */ (e)?.message ?? String(e);
     saving = false;
   }
 }
