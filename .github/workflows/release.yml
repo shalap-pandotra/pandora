@@ -1,0 +1,48 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run tauri build -- --no-bundle
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item src-tauri/target/release/Pandora.exe dist/Pandora.exe
+          Compress-Archive -Path dist/Pandora.exe, README.md, NOTICES.md, LICENSE -DestinationPath "dist/Pandora-${{ github.ref_name }}-windows-x64.zip"
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Pandora.exe
+            dist/Pandora-${{ github.ref_name }}-windows-x64.zip
+            NOTICES.md
+            LICENSE
+          generate_release_notes: true
