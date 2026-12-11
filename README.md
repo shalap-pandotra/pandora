@@ -30,7 +30,7 @@ Download the zip from the [Releases](https://github.com/shalap-pandotra/pandora/
 Or with [Scoop](https://scoop.sh):
 
 ```
-scoop bucket add pandora https://github.com/OWNER/scoop-pandora
+scoop bucket add pandora https://github.com/shalap-pandotra/scoop-pandora
 scoop install pandora
 ```
 
