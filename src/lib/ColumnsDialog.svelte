@@ -1,6 +1,6 @@
 <script>
 import { onMount, onDestroy, tick } from 'svelte';
-import { findColumn, defaultConfig, reconcile } from './columns.js';
+import { findColumn, defaultConfig, reconcile, typeLabel } from './columns.js';
 
 let { config, onConfig, onClose, catalog } = $props();
 
@@ -148,9 +148,9 @@ function reset() {
               </svg>
             </button>
             <label>
-              <input type="checkbox" checked={!config.hidden.includes(key)} disabled={col.locked} onchange={() => toggle(key)} />
-              <span>{col.label}</span>
-              {#if col.custom}<small>Custom column</small>{/if}
+              <input type="checkbox" checked={!col.unsupported && !config.hidden.includes(key)} disabled={col.locked || col.unsupported} onchange={() => toggle(key)} />
+              <span class:dim={col.unsupported}>{col.label}</span>
+              {#if col.unsupported}<small>Not supported yet: it is built from a template Pandora cannot read</small>{:else if col.custom}<small>{typeLabel(col)}</small>{/if}
             </label>
           </li>
         {/if}
@@ -184,6 +184,7 @@ h2 { margin: 0; font-family: var(--zen-font-serif); font-weight: 400; font-size:
 .cd-list label { flex: 1; display: flex; align-items: center; gap: 10px; padding: 8px 4px; font-size: 14px; cursor: pointer; }
 .cd-list input { accent-color: var(--zen-red); }
 .cd-list small { font-size: 11px; color: var(--zen-text-faint); }
+.cd-list .dim { color: var(--zen-text-faint); }
 .cd-grip {
   flex: none; width: 28px; height: 32px; padding: 0; border: none; border-radius: 2px; background: none;
   display: flex; align-items: center; justify-content: center;

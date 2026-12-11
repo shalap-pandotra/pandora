@@ -25,7 +25,7 @@ let menuReturn = null;
 
 const cols = $derived(
   config.order
-    .filter((/** @type {string} */ k) => !config.hidden.includes(k) && findColumn(catalog, k))
+.filter((/** @type {string} */ k) => !config.hidden.includes(k) && findColumn(catalog, k) && !findColumn(catalog, k)?.unsupported)
     .map((/** @type {string} */ k) => {
       const def = findColumn(catalog, k);
       const width = drag?.key === k ? drag.width : (config.widths[k] ?? def?.width ?? 120);

@@ -7,6 +7,8 @@ mod reader;
 mod restore;
 mod compat;
 mod columns;
+mod epub_meta;
+mod add;
 mod export;
 
 use std::sync::Mutex;
@@ -199,6 +201,26 @@ fn files_identical(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<
             return Ok(false);
         }
     }
+}
+
+#[tauri::command]
+async fn add_books(
+    app: tauri::AppHandle,
+    files: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<add::AddReport, String> {
+    with_conn(&state, |conn| compat::check_write_support(conn))?;
+    backup_once(&app, &state)?;
+    let path = get_path(&state)?;
+    let app_for_progress = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<add::AddReport, String> {
+        let mut conn = library::open_library_rw(&path).map_err(|e| e.to_string())?;
+        add::run(&mut conn, &path, &files, |done, total| {
+            let _ = app_for_progress.emit("add-progress", serde_json::json!({ "done": done, "total": total }));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -521,6 +543,7 @@ fn main() {
             export_plan,
             export_books,
             get_next_series_index,
+            add_books,
             save_metadata_batch,
             library_status,
             list_backups,

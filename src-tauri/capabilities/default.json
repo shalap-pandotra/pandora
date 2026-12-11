@@ -27,6 +27,7 @@
     "allow-get-column-values",
     "allow-export-plan",
     "allow-export-books",
+    "allow-add-books",
     "allow-get-next-series-index",
     "allow-save-metadata-batch",
     "allow-list-backups",

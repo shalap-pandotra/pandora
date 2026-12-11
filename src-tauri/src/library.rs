@@ -621,7 +621,7 @@ fn rebuild_author_sort_after_rename(tx: &Connection, book_id: i64, renamed: &[i6
     Ok(())
 }
 
-fn apply_authors(tx: &Connection, book_id: i64, names: &[String]) -> rusqlite::Result<Vec<i64>> {
+pub(crate) fn apply_authors(tx: &Connection, book_id: i64, names: &[String]) -> rusqlite::Result<Vec<i64>> {
     // Commas are stored as "|", and only "&" separates authors, as in calibre.
     let mut wanted: Vec<String> = Vec::new();
     for n in names {
@@ -990,6 +990,23 @@ pub fn preview_cover(path: &str) -> Result<CoverPreview, String> {
         height: prepared.height,
         note: prepared.note,
     })
+}
+
+pub(crate) fn cover_for_library(original: Vec<u8>) -> Result<Vec<u8>, String> {
+    let img = image::load_from_memory(&original).map_err(|_| "the cover is not a valid picture".to_string())?;
+    let is_jpeg = matches!(image::guess_format(&original), Ok(image::ImageFormat::Jpeg));
+    let (w, h) = (img.width(), img.height());
+    let too_big = w > COVER_MAX_W || h > COVER_MAX_H;
+    if is_jpeg && !too_big {
+        return Ok(original);
+    }
+    let img = if too_big {
+        let (nw, nh) = fit_inside(w, h, COVER_MAX_W, COVER_MAX_H);
+        img.resize_exact(nw, nh, image::imageops::FilterType::CatmullRom)
+    } else {
+        img
+    };
+    encode_jpeg(&img, COVER_QUALITY)
 }
 
 fn write_replacing(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
@@ -1454,7 +1471,7 @@ fn apply_languages(conn: &Connection, book_id: i64, codes: &[String]) -> rusqlit
     Ok(())
 }
 
-fn apply_basic_fields(tx: &Connection, book_id: i64, edit: &MetadataEdit) -> rusqlite::Result<()> {
+pub(crate) fn apply_basic_fields(tx: &Connection, book_id: i64, edit: &MetadataEdit) -> rusqlite::Result<()> {
     if let Some(name) = &edit.publisher {
         apply_publisher(tx, book_id, name)?;
     }

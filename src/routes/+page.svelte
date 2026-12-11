@@ -27,7 +27,7 @@ let extra = $state.raw({});
 /** @type {Map<string, Promise<void>>} */
 const loading = new Map();
 let extraGen = 0;
-let visibleKeys = $derived(config.order.filter((k) => !config.hidden.includes(k) && findColumn(catalog, k)));
+let visibleKeys = $derived(config.order.filter((k) => !config.hidden.includes(k) && findColumn(catalog, k) && !findColumn(catalog, k)?.unsupported));
 /** @type {any} */
 let selectedBook = $state(null);
 let sessionBooks = $state([]);
@@ -309,7 +309,8 @@ async function loadCatalog() {
     saveConfig(next);
   }
   // A custom column this library does not have cannot be sorted on, so Title is used for now.
-  if (!findColumn(catalog, sort.key)) sort = { key: 'title', dir: 'asc' };
+  const sortCol = findColumn(catalog, sort.key);
+  if (!sortCol || sortCol.unsupported) sort = { key: 'title', dir: 'asc' };
 }
 
 function resetExtra() {
@@ -631,7 +632,8 @@ async function openLibrary() {
         onpointerdown={startDrag}
         onkeydown={handleResizerKeydown}
       ></div>
-      <BookList {books} selectedId={selectedBook?.id} {selectedIds} {sort} {config} onConfig={setConfig} {catalog} {extra} onSort={handleSort} onSelection={handleSelection} onOpen={() => previewPanel?.openBook()} onExport={openExport} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
+      <BookList {books} selectedId={selectedBook?.id} {selectedIds} {sort} {config} onConfig={setConfig} {catalog} {extra} onSort={handleSort} onSelection={handleSelection} onOpen={() => previewPanel?.openBook()} onExport={openExport}
+    onAdded={handleRestored} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
     </div>
   </div>
   <StatusBar sortedBy={columnLabel(sort.key, catalog) + (sort.dir === 'desc' ? ', descending' : '')} libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} notice={libraryStatus.writable ? '' : libraryStatus.reason} />

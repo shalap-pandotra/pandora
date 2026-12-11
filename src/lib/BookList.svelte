@@ -3,6 +3,8 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import VirtualGrid from './VirtualGrid.svelte';
 import BookTable from './BookTable.svelte';
 import ColumnsDialog from './ColumnsDialog.svelte';
+import AddDialog from './AddDialog.svelte';
+import { open as pickFiles } from '@tauri-apps/plugin-dialog';
 import { loadView, saveView } from './columns.js';
 
 let {
@@ -21,6 +23,7 @@ let {
   onSelectBook,
   onEdit,
   onRestore,
+  onAdded,
   editingOff = '',
   height = 224
 } = $props();
@@ -35,7 +38,7 @@ $effect(() => {
 
 // The tool buttons above the grid. Only Edit metadata does anything so far.
 const tools = [
-  // { label: 'Add books', path: 'M3 3h11v18H3zM7 3v18M17.5 14v6M14.5 17h6' },
+  { label: 'Add books', path: 'M3 3h11v18H3zM7 3v18M17.5 14v6M14.5 17h6', needsWrite: true, run: () => addBooks() },
   // { label: 'Remove books', path: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6' },
   { label: 'Edit metadata', path: 'M4 20h4L19 9a2.1 2.1 0 00-3-3L5 17zM14.5 7.5l3 3', needsWrite: true, run: () => onEdit?.() },
   // { label: 'Convert books', path: 'M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4' },
@@ -43,6 +46,21 @@ const tools = [
   // { label: 'Connect / share', path: 'M15 5a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 19a3 3 0 1 0 6 0a3 3 0 1 0-6 0M8.6 13.5l6.8 4M15.4 6.5l-6.8 4' },
   { label: 'Restore from backup', path: 'M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2', needsWrite: true, run: () => onRestore?.() }
 ];
+
+// Adding books: pick EPUB files, then the dialog adds them and reports.
+/** @type {string[] | null} */
+let addFiles = $state(null);
+async function addBooks() {
+  const picked = await pickFiles({
+    multiple: true,
+    directory: false,
+    filters: [
+      { name: 'EPUB books', extensions: ['epub'] },
+      { name: 'All files', extensions: ['*'] }
+    ]
+  });
+  if (Array.isArray(picked) && picked.length) addFiles = picked;
+}
 
 // Grid or table. The choice is remembered.
 let view = $state(loadView());
@@ -55,6 +73,16 @@ function setView(next) {
 // Which columns the table shows is kept by the page, because sorting and loading the columns' values need it.
 let columnsOpen = $state(false);
 </script>
+
+{#if addFiles}
+  <AddDialog
+    files={addFiles}
+    onClose={(/** @type {number} */ added) => {
+      addFiles = null;
+      if (added > 0) onAdded?.();
+    }}
+  />
+{/if}
 
 <div class="strip" style="height: {height}px;">
   <div class="toolbar" role="toolbar" aria-label="Tools">

@@ -23,16 +23,17 @@ function loadSaved() {
       dest: typeof s?.dest === 'string' ? s.dest : '',
       layout: LAYOUTS.some((l) => l.value === s?.layout) ? s.layout : 'calibre',
       cover: s?.cover !== false,
-      opf: s?.opf !== false
+      opf: s?.opf !== false,
+      embed: s?.embed !== false
     };
   } catch {
-    return { dest: '', layout: 'calibre', cover: true, opf: true };
+    return { dest: '', layout: 'calibre', cover: true, opf: true, embed: true };
   }
 }
 
 function saveSettings() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ dest, layout, cover, opf }));
+    localStorage.setItem(KEY, JSON.stringify({ dest, layout, cover, opf, embed }));
   } catch {}
 }
 
@@ -41,6 +42,7 @@ let dest = $state(saved.dest);
 let layout = $state(saved.layout);
 let cover = $state(saved.cover);
 let opf = $state(saved.opf);
+let embed = $state(saved.embed);
 let format = $state('epub');
 
 /** @type {HTMLDialogElement | undefined} */
@@ -50,7 +52,7 @@ let step = $state('setup');
 /** @type {{ total: number, ok: number, problems: number, items: any[], error: string } | null} */
 let plan = $state(null);
 let progress = $state({ done: 0, total: 0 });
-/** @type {{ exported: number, skipped: { title: string, reason: string }[], dest: string } | null} */
+/** @type {{ exported: number, skipped: { title: string, reason: string }[], notes: { title: string, reason: string }[], dest: string } | null} */
 let report = $state(null);
 let error = $state('');
 
@@ -59,7 +61,7 @@ onMount(() => dlg?.showModal());
 // The preview follows the choices.
 let seq = 0;
 $effect(() => {
-  const options = { dest, format, layout, cover, opf };
+  const options = { dest, format, layout, cover, opf, embed };
   if (step !== 'setup') return;
   const mine = ++seq;
   const timer = setTimeout(async () => {
@@ -85,7 +87,7 @@ async function run() {
   step = 'working';
   const unlisten = await listen('export-progress', (e) => (progress = /** @type {any} */ (e.payload)));
   try {
-    report = /** @type {any} */ (await invoke('export_books', { ids, options: { dest, format, layout, cover, opf } }));
+    report = /** @type {any} */ (await invoke('export_books', { ids, options: { dest, format, layout, cover, opf, embed } }));
     step = 'done';
   } catch (e) {
     error = String(/** @type {any} */ (e)?.message ?? e);
@@ -102,7 +104,10 @@ async function reveal() {
   } catch {}
 }
 
-const canExport = $derived(step === 'setup' && !!plan && !plan.error && plan.ok > 0);
+const canExport = $derived.by(() => {
+  const p = /** @type {any} */ (plan);
+  return step === 'setup' && !!p && !p.error && p.ok > 0;
+});
 </script>
 
 <dialog
@@ -143,7 +148,6 @@ const canExport = $derived(step === 'setup' && !!plan && !plan.error && plan.ok 
       <div class="checks">
         <label><input type="checkbox" bind:checked={cover} /> Save the cover</label>
         <label><input type="checkbox" bind:checked={opf} /> Save a metadata file (metadata.opf)</label>
-        <label class="off"><input type="checkbox" disabled /> Write the metadata into the exported file <small>(coming soon)</small></label>
       </div>
 
       <div class="preview" aria-live="polite">
@@ -188,6 +192,14 @@ const canExport = $derived(step === 'setup' && !!plan && !plan.error && plan.ok 
           {/each}
         </ul>
       {/if}
+      {#if report.notes.length}
+        <p class="note">Exported, but with something left undone:</p>
+        <ul class="preview skipped">
+          {#each report.notes.slice(0, 200) as n}
+            <li class="bad"><span class="t">{n.title}</span><span class="f">{n.reason}</span></li>
+          {/each}
+        </ul>
+      {/if}
       <div class="foot">
         <button type="button" class="zen-btn small" onclick={reveal}>Open folder</button>
         <div style="flex: 1;"></div>
@@ -220,8 +232,6 @@ input.zen-input:focus, select.zen-input:focus { outline: none; background: #F7C7
 .checks { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .checks input { accent-color: var(--zen-red); }
-.checks .off { opacity: 0.45; cursor: default; }
-.checks small { color: var(--zen-text-faint); }
 .preview { min-height: 0; overflow-y: auto; border-top: 1px solid var(--zen-border); }
 .note { margin: 8px 0; font-size: 13px; color: var(--zen-text-muted); }
 .done { margin: 4px 0; font-size: 15px; }

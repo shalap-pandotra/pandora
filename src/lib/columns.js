@@ -1,9 +1,3 @@
-// The columns the table view can show, and the settings kept for them. Everything here is plain
-// data and small helpers, so the table, the columns dialog and the library page can share it.
-//
-// A column is either one of the fixed ones below or one of the open library's own custom columns,
-// which have keys that start with #. The custom ones are read from the library when it opens and
-// added to the catalog the page passes around.
 
 export const CATALOG = [
   { key: 'num', label: '#', width: 52, align: 'right', sortable: false },
@@ -51,17 +45,38 @@ export function columnLabel(key, catalog = CATALOG) {
   return findColumn(catalog, key)?.label ?? key;
 }
 
-/** Turns what the library reports about its custom columns into catalog entries. @param {{ key: string, label: string, datatype: string }[]} list */
+/** Turns what the library reports about its custom columns into catalog entries. @param {{ key: string, label: string, datatype: string, multiple?: boolean, supported?: boolean }[]} list */
 export function customColumnDefs(list) {
   return list.map((c) => ({
     key: c.key,
     label: c.label,
     width: 160,
-    sortable: true,
+    sortable: c.supported !== false,
     remote: true,
     custom: true,
+    unsupported: c.supported === false,
+    datatype: c.datatype,
+    multiple: !!c.multiple,
     align: ['int', 'float', 'rating'].includes(c.datatype) ? 'right' : undefined
   }));
+}
+
+/** What kind of column a custom one is, in words. @param {any} col */
+export function typeLabel(col) {
+  /** @type {Record<string, string>} */
+  const names = {
+    text: col.multiple ? 'Comma separated text' : 'Text',
+    enumeration: 'Fixed set of values',
+    series: 'Series-like text',
+    int: 'Integer',
+    float: 'Floating point number',
+    bool: 'Yes/No',
+    datetime: 'Date',
+    rating: 'Rating',
+    comments: 'Long text',
+    composite: 'Composite'
+  };
+  return `Custom · ${names[col.datatype] ?? 'Other'}`;
 }
 
 /** @param {number} w */

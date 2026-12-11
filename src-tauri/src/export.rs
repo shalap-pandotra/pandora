@@ -1,7 +1,3 @@
-// Export: copies books out of the library into a folder, the way calibre's "save to disk" does.
-// The book file, its cover and a metadata.opf are written. The library itself is only read, so
-// nothing here can change metadata.db or the library's files. A file that already exists is never
-// replaced: the book is skipped and listed in the report.
 
 use crate::library;
 use rusqlite::{Connection, OptionalExtension};
@@ -50,6 +46,8 @@ pub struct SkipItem {
 pub struct ExportReport {
     pub exported: usize,
     pub skipped: Vec<SkipItem>,
+    /// Books that were exported, but with something left undone (a cover that could not be replaced).
+    pub notes: Vec<SkipItem>,
     pub dest: String,
 }
 
@@ -173,11 +171,13 @@ struct Planned {
     files: Vec<(PathBuf, Kind)>,
     src_book: Option<PathBuf>,
     src_cover: Option<PathBuf>,
+    /// The library's cover for this book, whether or not a cover file is being saved.
+    lib_cover: Option<PathBuf>,
 }
 
 impl Planned {
     fn problem(id: i64, title: String, status: &'static str, message: &str) -> Planned {
-        Planned { id, title, status, message: message.to_string(), files: vec![], src_book: None, src_cover: None }
+        Planned { id, title, status, message: message.to_string(), files: vec![], src_book: None, src_cover: None, lib_cover: None }
     }
 }
 
@@ -199,12 +199,13 @@ fn plan_one(
     if !src.is_file() {
         return Planned::problem(id, b.title, "missing", "The EPUB file is missing from the library folder");
     }
-    let cover_src = if opts.cover && b.has_cover {
+    let lib_cover = if b.has_cover {
         let c = Path::new(library_path).join(&b.folder).join("cover.jpg");
         c.is_file().then_some(c)
     } else {
         None
     };
+    let cover_src = if opts.cover { lib_cover.clone() } else { None };
     let authors_text = if b.authors.is_empty() { "Unknown".to_string() } else { b.authors.join(" & ") };
     let author_dir = if b.author_sort.trim().is_empty() { authors_text.clone() } else { b.author_sort.clone() };
     let dest_len = dest.to_string_lossy().chars().count();
@@ -238,6 +239,7 @@ fn plan_one(
         files,
         src_book: Some(src),
         src_cover: cover_src,
+        lib_cover,
     }
 }
 
@@ -305,7 +307,7 @@ pub fn plan(conn: &Connection, library_path: &str, ids: &[i64], opts: &ExportOpt
     PlanReport { total: ids.len(), ok, problems, items: bad, error: String::new() }
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     s.chars()
         .filter(|c| *c >= ' ' || matches!(*c, '\n' | '\t' | '\r'))
         .collect::<String>()
@@ -316,7 +318,7 @@ fn esc(s: &str) -> String {
 }
 
 /// calibre keeps dates as "2008-05-01 00:00:00+00:00" and uses year 0101 for "no date".
-fn opf_date(s: &str) -> Option<String> {
+pub(crate) fn opf_date(s: &str) -> Option<String> {
     let s = s.trim();
     if s.is_empty() || s.starts_with("0101") {
         None
@@ -325,7 +327,7 @@ fn opf_date(s: &str) -> Option<String> {
     }
 }
 
-fn float_text(f: f64) -> String {
+pub(crate) fn float_text(f: f64) -> String {
     if f.fract() == 0.0 {
         format!("{:.1}", f)
     } else {
@@ -333,8 +335,26 @@ fn float_text(f: f64) -> String {
     }
 }
 
-/// The book's metadata as calibre's OPF file, read from the library.
-fn opf_xml(conn: &Connection, id: i64, cover_name: Option<&str>) -> rusqlite::Result<String> {
+/// Everything the library knows about one book that goes into an OPF.
+pub(crate) struct Meta {
+    pub id: i64,
+    pub title: String,
+    pub title_sort: String,
+    pub uuid: Option<String>,
+    pub pubdate: Option<String>,
+    pub timestamp: Option<String>,
+    pub series: Option<(String, f64)>,
+    /// Name and sort name, with the sort name filled in when the library has none.
+    pub authors: Vec<(String, String)>,
+    pub publisher: Option<String>,
+    pub comments: Option<String>,
+    pub languages: Vec<String>,
+    pub tags: Vec<String>,
+    pub identifiers: Vec<(String, String)>,
+    pub rating: Option<i64>,
+}
+
+pub(crate) fn read_meta(conn: &Connection, id: i64) -> rusqlite::Result<Meta> {
     let (title, title_sort, uuid, pubdate, timestamp, series_index) = conn.query_row(
         "SELECT title, sort, uuid, pubdate, timestamp, series_index FROM books WHERE id = ?1",
         [id],
@@ -391,6 +411,35 @@ fn opf_xml(conn: &Connection, id: i64, cover_name: Option<&str>) -> rusqlite::Re
         .optional()?;
 
     let uuid = uuid.filter(|u| !u.trim().is_empty());
+    let authors = authors
+        .into_iter()
+        .map(|(name, sort)| {
+            let name = name.replace('|', ",");
+            let sort = if sort.is_empty() { library::author_sort_for(&name) } else { sort.replace('|', ",") };
+            (name, sort)
+        })
+        .collect();
+    let title_sort = title_sort.filter(|s| !s.is_empty()).unwrap_or_else(|| library::title_sort(&title));
+    Ok(Meta {
+        id,
+        title,
+        title_sort,
+        uuid,
+        pubdate,
+        timestamp,
+        series: series.map(|s| (s, series_index.unwrap_or(1.0))),
+        authors,
+        publisher,
+        comments,
+        languages,
+        tags,
+        identifiers,
+        rating,
+    })
+}
+
+pub(crate) fn opf_xml(m: &Meta, cover_name: Option<&str>) -> String {
+    let uuid = m.uuid.as_ref();
     let mut x = String::new();
     x.push_str("<?xml version='1.0' encoding='utf-8'?>\n");
     x.push_str(&format!(
@@ -398,48 +447,45 @@ fn opf_xml(conn: &Connection, id: i64, cover_name: Option<&str>) -> rusqlite::Re
         if uuid.is_some() { "uuid_id" } else { "calibre_id" }
     ));
     x.push_str("  <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:opf=\"http://www.idpf.org/2007/opf\">\n");
-    x.push_str(&format!("    <dc:identifier opf:scheme=\"calibre\" id=\"calibre_id\">{}</dc:identifier>\n", id));
-    if let Some(u) = &uuid {
+    x.push_str(&format!("    <dc:identifier opf:scheme=\"calibre\" id=\"calibre_id\">{}</dc:identifier>\n", m.id));
+    if let Some(u) = uuid {
         x.push_str(&format!("    <dc:identifier opf:scheme=\"uuid\" id=\"uuid_id\">{}</dc:identifier>\n", esc(u)));
     }
-    x.push_str(&format!("    <dc:title>{}</dc:title>\n", esc(&title)));
-    for (name, sort) in &authors {
-        let name = name.replace('|', ",");
-        let sort = if sort.is_empty() { library::author_sort_for(&name) } else { sort.replace('|', ",") };
+    x.push_str(&format!("    <dc:title>{}</dc:title>\n", esc(&m.title)));
+    for (name, sort) in &m.authors {
         x.push_str(&format!(
             "    <dc:creator opf:file-as=\"{}\" opf:role=\"aut\">{}</dc:creator>\n",
-            esc(&sort),
-            esc(&name)
+            esc(sort),
+            esc(name)
         ));
     }
-    if let Some(d) = pubdate.as_deref().and_then(opf_date) {
+    if let Some(d) = m.pubdate.as_deref().and_then(opf_date) {
         x.push_str(&format!("    <dc:date>{}</dc:date>\n", esc(&d)));
     }
-    if let Some(c) = comments.filter(|c| !c.trim().is_empty()) {
-        x.push_str(&format!("    <dc:description>{}</dc:description>\n", esc(&c)));
+    if let Some(c) = m.comments.as_deref().filter(|c| !c.trim().is_empty()) {
+        x.push_str(&format!("    <dc:description>{}</dc:description>\n", esc(c)));
     }
-    if let Some(p) = publisher {
-        x.push_str(&format!("    <dc:publisher>{}</dc:publisher>\n", esc(&p)));
+    if let Some(p) = &m.publisher {
+        x.push_str(&format!("    <dc:publisher>{}</dc:publisher>\n", esc(p)));
     }
-    for (kind, val) in &identifiers {
+    for (kind, val) in &m.identifiers {
         x.push_str(&format!("    <dc:identifier opf:scheme=\"{}\">{}</dc:identifier>\n", esc(&kind.to_uppercase()), esc(val)));
     }
-    for l in &languages {
+    for l in &m.languages {
         x.push_str(&format!("    <dc:language>{}</dc:language>\n", esc(l)));
     }
-    for t in &tags {
+    for t in &m.tags {
         x.push_str(&format!("    <dc:subject>{}</dc:subject>\n", esc(t)));
     }
-    if let Some(s) = &series {
-        x.push_str(&format!("    <meta name=\"calibre:series\" content=\"{}\"/>\n", esc(s)));
-        x.push_str(&format!("    <meta name=\"calibre:series_index\" content=\"{}\"/>\n", float_text(series_index.unwrap_or(1.0))));
+    if let Some((name, index)) = &m.series {
+        x.push_str(&format!("    <meta name=\"calibre:series\" content=\"{}\"/>\n", esc(name)));
+        x.push_str(&format!("    <meta name=\"calibre:series_index\" content=\"{}\"/>\n", float_text(*index)));
     }
-    if let Some(t) = timestamp.as_deref().and_then(opf_date) {
+    if let Some(t) = m.timestamp.as_deref().and_then(opf_date) {
         x.push_str(&format!("    <meta name=\"calibre:timestamp\" content=\"{}\"/>\n", esc(&t)));
     }
-    let sort = title_sort.filter(|s| !s.is_empty()).unwrap_or_else(|| library::title_sort(&title));
-    x.push_str(&format!("    <meta name=\"calibre:title_sort\" content=\"{}\"/>\n", esc(&sort)));
-    if let Some(r) = rating.filter(|r| *r > 0) {
+    x.push_str(&format!("    <meta name=\"calibre:title_sort\" content=\"{}\"/>\n", esc(&m.title_sort)));
+    if let Some(r) = m.rating.filter(|r| *r > 0) {
         x.push_str(&format!("    <meta name=\"calibre:rating\" content=\"{}\"/>\n", float_text(r as f64)));
     }
     x.push_str("  </metadata>\n");
@@ -447,17 +493,18 @@ fn opf_xml(conn: &Connection, id: i64, cover_name: Option<&str>) -> rusqlite::Re
         x.push_str(&format!("  <guide>\n    <reference type=\"cover\" title=\"Cover\" href=\"{}\"/>\n  </guide>\n", esc(c)));
     }
     x.push_str("</package>\n");
-    Ok(x)
+    x
 }
 
 /// Writes one planned book. If any file fails, the ones already written for it are removed.
-fn write_book(conn: &Connection, p: &Planned) -> Result<(), String> {
+fn write_book(conn: &Connection, p: &Planned) -> Result<Vec<String>, String> {
     let mut made: Vec<PathBuf> = vec![];
     let cover_name = p
         .files
         .iter()
         .find(|(_, k)| *k == Kind::Cover)
         .and_then(|(path, _)| path.file_name().map(|n| n.to_string_lossy().to_string()));
+    let mut notes: Vec<String> = vec![];
     let result = (|| -> Result<(), String> {
         for (path, kind) in &p.files {
             if let Some(parent) = path.parent() {
@@ -466,14 +513,30 @@ fn write_book(conn: &Connection, p: &Planned) -> Result<(), String> {
             match kind {
                 Kind::Book => {
                     let src = p.src_book.as_ref().ok_or("No source file")?;
-                    std::fs::copy(src, path).map_err(|e| e.to_string())?;
+                    let mut embedded = false;
+                    let meta = read_meta(conn, p.id).map_err(|e| e.to_string())?;
+                    match crate::epub_meta::patch_epub(src, path, &meta, p.lib_cover.as_deref()) {
+                        Ok(n) => {
+                            notes.extend(n);
+                            embedded = true;
+                        }
+                        Err(e) => {
+                            // Never leave a half-written file; fall back to a plain copy.
+                            let _ = std::fs::remove_file(path);
+                            notes.push(format!("the metadata could not be written into the file ({}), so it is an unchanged copy", e));
+                        }
+                    }
+                    if !embedded {
+                        std::fs::copy(src, path).map_err(|e| e.to_string())?;
+                    }
                 }
                 Kind::Cover => {
                     let src = p.src_cover.as_ref().ok_or("No cover file")?;
                     std::fs::copy(src, path).map_err(|e| e.to_string())?;
                 }
                 Kind::Opf => {
-                    let xml = opf_xml(conn, p.id, cover_name.as_deref()).map_err(|e| e.to_string())?;
+                    let meta = read_meta(conn, p.id).map_err(|e| e.to_string())?;
+                    let xml = opf_xml(&meta, cover_name.as_deref());
                     std::fs::write(path, xml).map_err(|e| e.to_string())?;
                 }
             }
@@ -486,7 +549,7 @@ fn write_book(conn: &Connection, p: &Planned) -> Result<(), String> {
             let _ = std::fs::remove_file(path);
         }
     }
-    result
+    result.map(|_| notes)
 }
 
 /// Exports the books, one at a time, and says how far it has got after each.
@@ -502,19 +565,25 @@ pub fn run(
     let mut taken = HashSet::new();
     let mut exported = 0;
     let mut skipped: Vec<SkipItem> = vec![];
+    let mut notes: Vec<SkipItem> = vec![];
     for (i, &id) in ids.iter().enumerate() {
         let p = plan_one(conn, library_path, &dest, opts, id, &mut taken);
         if p.status != "ok" {
             skipped.push(SkipItem { title: p.title.clone(), reason: p.message.clone() });
         } else {
             match write_book(conn, &p) {
-                Ok(()) => exported += 1,
+                Ok(n) => {
+                    exported += 1;
+                    for reason in n {
+                        notes.push(SkipItem { title: p.title.clone(), reason });
+                    }
+                }
                 Err(e) => skipped.push(SkipItem { title: p.title.clone(), reason: e }),
             }
         }
         progress(i + 1, ids.len());
     }
-    Ok(ExportReport { exported, skipped, dest: dest.to_string_lossy().to_string() })
+    Ok(ExportReport { exported, skipped, notes, dest: dest.to_string_lossy().to_string() })
 }
 
 #[cfg(test)]

@@ -1,7 +1,3 @@
-// The values behind the table view's extra columns: the standard calibre fields that are not part
-// of a book's basic row (publisher, dates, languages, formats, size) and the library's own custom
-// columns. All of it is read only. A column is read for the whole library in one query, and the
-// page keeps the result, so showing a column costs one trip to the database.
 
 use rusqlite::types::Value;
 use rusqlite::Connection;
@@ -12,6 +8,8 @@ pub struct CustomColumnDef {
     pub key: String,
     pub label: String,
     pub datatype: String,
+    pub multiple: bool,
+    pub supported: bool,
 }
 
 #[derive(Serialize)]
@@ -21,16 +19,23 @@ pub struct CellValue {
     pub num: Option<f64>,
 }
 
-/// The custom columns the table can show. Composite columns (they are computed from a template)
-/// and long text ones are left out.
+/// The library's custom columns. Composite ones (computed from a template) are listed too, marked as
+/// not supported, so the person can see why they are missing from the table.
 pub fn custom_columns(conn: &Connection) -> rusqlite::Result<Vec<CustomColumnDef>> {
     let mut stmt = conn.prepare(
-        "SELECT label, name, datatype FROM custom_columns \
-            WHERE mark_for_delete = 0 AND datatype NOT IN ('composite', 'comments') ORDER BY id",
+        "SELECT label, name, datatype, is_multiple FROM custom_columns \
+            WHERE mark_for_delete = 0 ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
         let label: String = r.get(0)?;
-        Ok(CustomColumnDef { key: format!("#{}", label), label: r.get(1)?, datatype: r.get(2)? })
+        let datatype: String = r.get(2)?;
+        Ok(CustomColumnDef {
+            key: format!("#{}", label),
+            label: r.get(1)?,
+            supported: datatype != "composite",
+            datatype,
+            multiple: r.get::<_, i64>(3)? != 0,
+        })
     })?;
     rows.collect()
 }
@@ -108,6 +113,35 @@ fn date_part(v: Value) -> Option<(String, Option<f64>)> {
     }
 }
 
+/// Long text is stored as HTML. The table shows it as plain text, cut to a length that fits a cell.
+fn plain_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => {
+                in_tag = true;
+                out.push(' ');
+            }
+            '>' if in_tag => in_tag = false,
+            _ if in_tag => {}
+            _ => out.push(c),
+        }
+    }
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    let mut text = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() > 300 {
+        text = text.chars().take(300).collect::<String>() + "…";
+    }
+    text
+}
+
 fn custom(conn: &Connection, label: &str) -> rusqlite::Result<Vec<CellValue>> {
     let (id, datatype, normalized, display): (i64, String, bool, Option<String>) = conn.query_row(
         "SELECT id, datatype, normalized, display FROM custom_columns WHERE label = ?1 AND mark_for_delete = 0",
@@ -156,10 +190,21 @@ fn custom(conn: &Connection, label: &str) -> rusqlite::Result<Vec<CellValue>> {
         };
     }
 
+    // A composite column is worked out from a template and has no stored values.
+    if datatype == "composite" {
+        return Ok(vec![]);
+    }
     let sql = format!("SELECT book, value FROM custom_column_{id} WHERE value IS NOT NULL ORDER BY book");
     match datatype.as_str() {
         "bool" => pairs(conn, &sql, |v| match v {
             Value::Integer(i) => Some((if i != 0 { "Yes" } else { "No" }.to_string(), Some(i as f64))),
+            _ => None,
+        }),
+        "comments" => pairs(conn, &sql, |v| match v {
+            Value::Text(s) => {
+                let t = plain_text(&s);
+                (!t.is_empty()).then_some((t, None))
+            }
             _ => None,
         }),
         "datetime" => pairs(conn, &sql, |v| match date_part(v) {
@@ -212,4 +257,17 @@ pub fn values(conn: &Connection, key: &str) -> Result<Vec<CellValue>, String> {
         _ => return Err(format!("Unknown column {}", key)),
     };
     found.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_text;
+
+    #[test]
+    fn long_text_becomes_one_plain_line() {
+        assert_eq!(plain_text("<p>Tom &amp; <b>Jerry</b></p>\n<p>again</p>"), "Tom & Jerry again");
+        assert_eq!(plain_text("<p></p>"), "");
+        let long = "a".repeat(400);
+        assert_eq!(plain_text(&long).chars().count(), 301);
+    }
 }
