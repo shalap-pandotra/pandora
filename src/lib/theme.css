@@ -1,3 +1,7 @@
+@import '@fontsource-variable/fraunces/wght.css';
+@import '@fontsource-variable/fraunces/wght-italic.css';
+@import '@fontsource-variable/public-sans/wght.css';
+@import '@fontsource-variable/public-sans/wght-italic.css';
 :root {
   --zen-bg: #F0F0EC;
   --zen-panel: #FFFFFF;
@@ -11,8 +15,8 @@
   --zen-red: #E4022B;
   --zen-red-dark: #A5011F;
 
-  --zen-font-serif: 'Fraunces', serif;
-  --zen-font-sans: 'Public Sans', sans-serif;
+  --zen-font-serif: 'Fraunces Variable', 'Fraunces', serif;
+  --zen-font-sans: 'Public Sans Variable', 'Public Sans', sans-serif;
 }
 
 /* No scroll bounce anywhere: a scroll area stops dead at its ends, with no stretch and
