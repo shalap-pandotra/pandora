@@ -8,7 +8,7 @@ A fast, quiet library browserand EPUB reader for your calibre library. Pandora o
 
 Windows 10 and 11 only, for now.
 
-![Grid View]("screenshots/grid-view.png")
+![Grid View](screenshots/grid-view.png)
 
 ![List view](screenshots/list-view.png)
 
