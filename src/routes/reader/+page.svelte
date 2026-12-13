@@ -1652,7 +1652,7 @@ async function showBook() {
   });
   readingEl.append(view);
   await view.open(book);
-  view.renderer.setStyles?.('::selection { background: #F7C7CE !important; } : where(html) { line-height: var(--pandora-normal, normal); } html, body { background: #F6F3E9 !important; color: #38322A !important; }');
+  view.renderer.setStyles?.('::selection { background: #F7C7CE !important; } :where(html) { line-height: var(--pandora-normal, normal); } html, body { background: #F6F3E9 !important; color: #38322A !important; }');
   shownTwoUp = wantTwo();
   applyLayout();
   try {
