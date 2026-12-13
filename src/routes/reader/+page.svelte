@@ -1,3 +1,4 @@
+
 <script>
 import '../../lib/theme.css';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
@@ -1651,7 +1652,7 @@ async function showBook() {
   });
   readingEl.append(view);
   await view.open(book);
-  view.renderer.setStyles?.('::selection { background: #F7C7CE !important; } :where(html) { line-height: var(--pandora-normal, normal); }');
+  view.renderer.setStyles?.('::selection { background: #F7C7CE !important; } : where(html) { line-height: var(--pandora-normal, normal); } html, body { background: #F6F3E9 !important; color: #38322A !important; }');
   shownTwoUp = wantTwo();
   applyLayout();
   try {
@@ -1766,14 +1767,14 @@ onMount(() => {
 <style>
 .frame {
   width: 100vw; height: 100vh; box-sizing: border-box;
-  background: var(--zen-bg);
+  background: #F6F3E9;
   display: flex; flex-direction: column; overflow: hidden;
 }
 .reading {
   position: relative;
   flex: 1; min-height: 0;
   box-sizing: border-box;
-  background: var(--zen-panel);
+  background: #F6F3E9;
   border-top: 1px solid var(--zen-border);
   outline: none;
 }
@@ -1794,7 +1795,7 @@ area reaches past the edges by the difference (see applyLayout). */
 }
 .cutoff {
   position: absolute; z-index: 1;
-  background: var(--zen-panel);
+  background: #F6F3E9;
   pointer-events: none;
 }
 .percent {
