@@ -441,6 +441,23 @@ fn show_library(app: &tauri::AppHandle) {
     });
 }
 
+fn book_from_args(args: impl IntoIterator<Item = String>, cwd: &std::path::Path) -> Option<std::path::PathBuf> {
+    args.into_iter()
+        .filter(|a| !a.starts_with('-'))
+        .map(|a| {
+            let p = std::path::PathBuf::from(a);
+            if p.is_absolute() { p } else { cwd.join(p) }
+        })
+        .find(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub")))
+}
+
+fn open_handed_book(app: &tauri::AppHandle, path: std::path::PathBuf) {
+    if let Err(e) = reader::open_window(app, path, None) {
+        eprintln!("could not open the book Windows handed over: {e}");
+        show_library(app);
+    }
+}
+
 #[tauri::command]
 fn reader_settings(app: tauri::AppHandle) -> reader::Settings {
     reader::settings(&app)
@@ -556,7 +573,12 @@ fn nudge_pointer() {
 fn main() {
     tauri::Builder::default()
         // Must come first, so a second launch is caught before anything else starts.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_library(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            match book_from_args(args.into_iter().skip(1), std::path::Path::new(&cwd)) {
+                Some(path) => open_handed_book(app, path),
+                None => show_library(app),
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(reader::ReaderState::default())
@@ -574,6 +596,15 @@ fn main() {
             library_path: Mutex::new(None),
             conn: Mutex::new(None),
             backed_up: Mutex::new(false),
+        })
+        .setup(|app| {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let args = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
+            match book_from_args(args, &cwd) {
+                Some(path) => open_handed_book(app.handle(), path),
+                None => show_library(app.handle()),
+            }
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             set_library_path,

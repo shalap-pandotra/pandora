@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Pandora",
         "width": 800,
         "height": 600,
@@ -35,9 +37,11 @@
         "base-uri": "'self'",
         "form-action": "'none'"
       },
-      "assetProtocol":{
+      "assetProtocol": {
         "enable": true,
-        "scope": ["**/cover.jpg"]
+        "scope": [
+          "**/cover.jpg"
+        ]
       }
     }
   },
