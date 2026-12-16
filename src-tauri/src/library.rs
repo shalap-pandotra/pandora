@@ -1009,6 +1009,37 @@ pub(crate) fn cover_for_library(original: Vec<u8>) -> Result<Vec<u8>, String> {
     encode_jpeg(&img, COVER_QUALITY)
 }
 
+pub fn sync_cover_into_epub(conn: &Connection, library_path: &str, book_id: i64) -> Result<(), String> {
+    let title: String = conn
+        .query_row("SELECT title FROM books WHERE id = ?1", [book_id], |r| r.get(0))
+        .unwrap_or_default();
+    let fail = |why: String| {
+        let why = why.strip_prefix("the cover was not replaced: ").map(str::to_string).unwrap_or(why);
+        format!("{}: the cover inside the book file was not updated ({})", title, why)
+    };
+    let Some(epub) = epub_path(conn, library_path, book_id).map_err(|e| fail(e.to_string()))? else {
+        return Ok(());
+    };
+    if !epub.is_file() {
+        return Err(fail("the EPUB file is missing".to_string()));
+    }
+    let rel: String = conn
+        .query_row("SELECT path FROM books WHERE id = ?1", [book_id], |r| r.get(0))
+        .map_err(|e| fail(e.to_string()))?;
+    let cover = std::path::Path::new(library_path).join(rel).join("cover.jpg");
+    let meta = crate::export::read_meta(conn, book_id).map_err(|e| fail(e.to_string()))?;
+    let (notes, size) = crate::epub_meta::update_in_place(&epub, &meta, &cover).map_err(&fail)?;
+    // calibre keeps each file's size in the database.
+    let _ = conn.execute(
+        "UPDATE data SET uncompressed_size = ?1 WHERE book = ?2 AND upper(format) = 'EPUB'",
+        rusqlite::params![size as i64, book_id],
+    );
+    match notes.into_iter().next() {
+        Some(n) => Err(fail(n)),
+        None => Ok(()),
+    }
+}
+
 fn write_replacing(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = file.as_os_str().to_owned();
     tmp.push(".pandora-tmp");

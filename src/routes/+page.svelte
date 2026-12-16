@@ -40,6 +40,7 @@ let libraryStatus = $state({ writable: true, reason: '', schema: 0 });
 let staged = $state([]);
 let sessionUi = $state({ customOpen: false, coverOpen: false });
 let sessionError = $state('');
+let saveNotice = $state('');
 let sessionNames = $state({ authors: [], tags: [] });
 let quitRequest = $state(0);
 let editingBook = $derived(editIndex >= 0 ? sessionBooks[editIndex] : null);
@@ -454,8 +455,10 @@ async function handleSave(entry) {
     closeEditor();
     return;
   }
+  saveNotice = '';
   try {
-    await invoke('save_metadata_batch', { items });
+    const notes = /** @type {string[]} */ (await invoke('save_metadata_batch', { items }));
+    saveNotice = notes.join(' ');
   } catch (e) {
     const failure = /** @type {any} */ (e);
     const message = failure?.message ?? String(e);
@@ -636,7 +639,7 @@ async function openLibrary() {
     onAdded={handleRestored} onSelectBook={handleSelectBook} onEdit={openEditor} onRestore={() => { if (libraryLoaded && libraryStatus.writable) restoreOpen = true; }} editingOff={libraryStatus.writable ? '' : libraryStatus.reason} height={gridHeight} />
     </div>
   </div>
-  <StatusBar sortedBy={columnLabel(sort.key, catalog) + (sort.dir === 'desc' ? ', descending' : '')} libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} notice={libraryStatus.writable ? '' : libraryStatus.reason} />
+  <StatusBar sortedBy={columnLabel(sort.key, catalog) + (sort.dir === 'desc' ? ', descending' : '')} libraryName={libraryPath.split(/[\\/]/).pop()} bookCount={books.length} notice={libraryStatus.writable ? saveNotice : libraryStatus.reason} />
 </div>
 
 <style>

@@ -60,5 +60,8 @@ percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 tauri-plugin-single-instance = "2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
 [profile.dev.package."*"]
 opt-level = 3

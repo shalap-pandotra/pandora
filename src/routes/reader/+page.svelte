@@ -32,7 +32,6 @@ let percent = $state(/** @type {number | null} */ (null));
 /** The book fraction foliate last reported. It is saved beside the place, for information only. */
 let lastFraction = 0;
 let panelOpen = $state(false);
-let panelHeight = $state(0);
 let pickerOpen = $state(false);
 let pickerError = $state('');
 let tocOpen = $state(false);
@@ -1179,7 +1178,10 @@ async function toggleFullscreen() {
 
 async function togglePanel() {
   panelOpen = !panelOpen;
-  if (panelOpen) tocOpen = false;
+  if (panelOpen) {
+    tocOpen = false;
+    pickerOpen = false;
+  }
   if (!panelOpen) {
     await tick();
     readingEl?.focus();
@@ -1286,8 +1288,7 @@ function onWheel(/** @type {WheelEvent} */ e) {
     return;
   }
   links?.hide();
-  // The picker's list scrolls as usual.
-  if ((pickerOpen || tocOpen) && !e.ctrlKey) return;
+  if ((pickerOpen || tocOpen || panelOpen) && !e.ctrlKey) return;
   e.preventDefault();
   if (e.ctrlKey || !view) return;
   const delta = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
@@ -1470,6 +1471,40 @@ async function pickToc(/** @type {string} */ href) {
   readingEl?.focus();
 }
 
+const IDLE_MS = 2500;
+let pointerIdle = $state(false);
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let idleTimer;
+
+/** Pandora's own pointer nudge (see below) is not the reader moving the mouse. */
+let ignoreMovesUntil = 0;
+
+function showPointer() {
+  clearTimeout(idleTimer);
+  if (!pointerIdle) return;
+  pointerIdle = false;
+}
+
+function onPointerMove(/** @type {MouseEvent} */ e) {
+  if (e.type === 'mousemove') {
+    if (performance.now() < ignoreMovesUntil) return;
+    // The browser sends a still "move" when the page shifts under the pointer, as on a page turn.
+    if (e.movementX === 0 && e.movementY === 0) return;
+  }
+  showPointer();
+  idleTimer = setTimeout(() => {
+    // Anything asking for the mouse keeps the pointer.
+    if (pickerOpen || tocOpen || panelOpen || outside) return;
+    pointerIdle = true;
+    requestAnimationFrame(() => {
+      ignoreMovesUntil = performance.now() + 200;
+      invoke('nudge_pointer', { dx: 1 })
+        .then(() => setTimeout(() => invoke('nudge_pointer', { dx: -1 }).catch(() => {}), 40))
+        .catch(() => {});
+    });
+  }, IDLE_MS);
+}
+
 // ---- Opening another book (Ctrl+O)
 
 function openPicker() {
@@ -1485,11 +1520,6 @@ async function closePicker() {
   readingEl?.focus();
 }
 
-/**
- * Replaces the book in this window, never opening a new one. The place in the current book
- * is saved first. Rust checks the new file opens before anything is let go, so a file that
- * does not open leaves the current book as it was.
- */
 async function replaceBook(/** @type {{ bookId?: number, path?: string }} */ choice) {
   pickerError = '';
   try {
@@ -1631,6 +1661,8 @@ async function showBook() {
     });
     doc.addEventListener('keydown', onKey);
     doc.addEventListener('wheel', onWheel, { passive: false });
+    doc.addEventListener('mousemove', onPointerMove);
+    doc.addEventListener('mousedown', onPointerMove);
     links?.attach(doc, e.detail.index);
     watchChapter(doc);
     // This chapter's text size is known now, which can change whether two columns fit.
@@ -1671,6 +1703,10 @@ async function showBook() {
 onMount(() => {
   window.addEventListener('keydown', onKey);
   window.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('mousemove', onPointerMove);
+  window.addEventListener('mousedown', onPointerMove);
+  // Leaving the window (Alt+Tab) never strands a hidden pointer.
+  window.addEventListener('blur', showPointer);
 
   const observer = new ResizeObserver(([entry]) => {
     const box = entry.borderBoxSize[0];
@@ -1700,6 +1736,11 @@ onMount(() => {
   return () => {
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('wheel', onWheel);
+    window.removeEventListener('mousedown', onPointerMove);
+    window.removeEventListener('mousemove', onPointerMove);
+    window.removeEventListener('mousedown', onPointerMove);
+    window.removeEventListener('blur', showPointer);
+    showPointer();
     observer.disconnect();
     unlisten.forEach((fn) => fn());
     view?.close();
@@ -1731,6 +1772,9 @@ onMount(() => {
     {#if tocOpen}
       <ReaderToc toc={tocItems} current={tocCurrent} currentPath={tocPath} source={tocSource} onPick={pickToc} onClose={closeToc} />
     {/if}
+    {#if panelOpen}
+      <ReaderSettings padding={settings.padding} twoColumns={settings.two_columns} lineStep={settings.line_step} lineMin={LINE_STEP_MIN} lineMax={LINE_STEP_MAX} onLineStep={stepSpacing} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} onClose={togglePanel} />
+    {/if}
     {#if cutoff > 0}
       <div class="cutoff" style:left="{inset.left}px" style:right="{inset.right}px" style:bottom="{inset.bottom}px" style:height="{cutoff}px"></div>
     {/if}
@@ -1744,6 +1788,7 @@ onMount(() => {
       <div class="notice">{notice}</div>
     {/if}
     <LinkPreview bind:this={links} getBook={() => view?.book} onJump={(href) => followLink(href)} />
+    {#if pointerIdle}<div class="idle-cover"></div>{/if}
     {#if outside}
       <div class="ask" role="dialog" aria-label="Open link">
         <div class="ask-box">
@@ -1755,12 +1800,6 @@ onMount(() => {
         </div>
       </div>
     {/if}
-  </div>
-  <!-- Opens and closes by growing and shrinking, the same glide as the edit dialog's side panels. -->
-  <div class="panel-slot" style:height="{panelOpen ? panelHeight : 0}px" inert={!panelOpen}>
-    <div bind:clientHeight={panelHeight}>
-      <ReaderSettings open={panelOpen} padding={settings.padding} twoColumns={settings.two_columns} lineStep={settings.line_step} lineMin={LINE_STEP_MIN} lineMax={LINE_STEP_MAX} onLineStep={stepSpacing} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} />
-    </div>
   </div>
 </div>
 
@@ -1778,6 +1817,7 @@ onMount(() => {
   border-top: 1px solid var(--zen-border);
   outline: none;
 }
+.idle-cover { position: absolute; inset: 0; z-index: 3; cursor: none; }
 .reading.fullscreen { border-top: none; }
 /* Two columns: foliate leaves the same space at the outer edges as between its pages, so its
 area reaches past the edges by the difference (see applyLayout). */
@@ -1787,11 +1827,6 @@ area reaches past the edges by the difference (see applyLayout). */
 }
 .reading :global(foliate-view) {
   display: block; width: 100%; height: 100%;
-}
-.panel-slot {
-  flex: none;
-  overflow: hidden;
-  transition: height 70ms ease;
 }
 .cutoff {
   position: absolute; z-index: 1;
@@ -1834,4 +1869,5 @@ area reaches past the edges by the difference (see applyLayout). */
   color: var(--zen-text-secondary); background: transparent; border: 1px solid var(--zen-border);
 }
 .ask-actions .go { color: #fff; background: var(--zen-red); border-color: var(--zen-red); }
+.reading.idle { border-top: 4px solid red; }
 </style>

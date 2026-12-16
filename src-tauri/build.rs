@@ -31,6 +31,7 @@ fn main() {
         "reader_library_books",
         "reader_replace",
         "reader_revert",
+        "nudge_pointer",
     ])))
         .expect("failed to run tauri-build")
 }

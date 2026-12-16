@@ -1,10 +1,11 @@
 <script>
-import { tick } from 'svelte';
+import { onMount } from 'svelte';
+import { fade, slide } from 'svelte/transition';
+import { cubicOut } from 'svelte/easing';
 
-// The reader's settings panel, docked under the reading area. Each box saves as soon as
-// it holds a valid number, so closing the panel never loses a change. The layout choice
-// applies as soon as it is picked.
-let { open, padding, twoColumns, lineStep = 0, lineMin = -2, lineMax = 10, onChange, onLayout, onLineStep } = $props();
+const GLIDE = { duration: 70, easing: cubicOut };
+
+let { padding, twoColumns, lineStep = 0, lineMin = -2, lineMax = 10, onChange, onLayout, onLineStep, onClose } = $props();
 
 const SIDES = [
   { key: 'top', label: 'Top' },
@@ -38,53 +39,76 @@ function onBlur(/** @type {string} */ key) {
   drafts[key] = String(padding[key]);
 }
 
-// The panel stays in the page while closed, so it can glide open. Each time it opens, the
-// first box takes the keyboard.
-$effect(() => {
-  if (open) tick().then(() => inputs.top?.focus());
-});
+function onKeydown(/** @type {KeyboardEvent} */ e) {
+  if (e.key === 'Escape' || (e.altKey && !e.ctrlKey && e.code === 'KeyS')) {
+    e.preventDefault();
+    e.stopPropagation();
+    onClose();
+    return;
+  }
+  // Ctrl shortcuts still reach the reader (font size, Ctrl+, to close, Ctrl+O). Nothing else
+  // typed here reaches the book behind.
+  if (!e.ctrlKey) e.stopPropagation();
+}
+
+onMount(() => inputs.top?.focus());
 </script>
 
-<div class="panel">
-  <h2>Padding</h2>
-  <div class="boxes">
-    {#each SIDES as { key, label }}
-      <label>
-        <span>{label}</span>
-        <input
-          class="zen-input"
-          class:invalid={!valid(drafts[key] ?? '')}
-          type="text"
-          inputmode="numeric"
-          autocomplete="off"
-          spellcheck="false"
-          bind:this={inputs[key]}
-          bind:value={drafts[key]}
-          oninput={() => onInput(key)}
-          onblur={() => onBlur(key)}
-        />
-      </label>
-    {/each}
-  </div>
-  <h2 class="second">Layout</h2>
-  <div class="choices" role="radiogroup" aria-label="Layout">
-    <button class="zen-btn choice" role="radio" aria-checked={!twoColumns} class:on={!twoColumns} onclick={() => onLayout(false)}>One column</button>
-    <button class="zen-btn choice" role="radio" aria-checked={twoColumns} class:on={twoColumns} onclick={() => onLayout(true)}>Two columns</button>
-  </div>
-  <h2 class="second">Line spacing</h2>
-  <div class="spacing" role="group" aria-label="Line spacing">
-    <button class="zen-btn step" aria-label="Tighter" disabled={lineStep <= lineMin} onclick={() => onLineStep(-1)}>−</button>
-    <span class="value" aria-live="polite">{((10 + lineStep) / 10).toFixed(1)}</span>
-    <button class="zen-btn step" aria-label="Looser" disabled={lineStep >= lineMax} onclick={() => onLineStep(1)}>+</button>
-    <button class="zen-btn choice" disabled={lineStep === 0} onclick={() => onLineStep(-lineStep)}>Reset</button>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="backdrop" role="presentation" transition:fade|global={GLIDE} onclick={(e) => e.target === e.currentTarget && onClose()}>
+  <div class="settings" role="dialog" aria-label="Reader settings" tabindex="-1" transition:slide|global={GLIDE} onkeydown={onKeydown}>
+    <h2>Padding</h2>
+    <div class="boxes">
+      {#each SIDES as { key, label }}
+        <label>
+          <span>{label}</span>
+          <input
+            class="zen-input"
+            class:invalid={!valid(drafts[key] ?? '')}
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            spellcheck="false"
+            bind:this={inputs[key]}
+            bind:value={drafts[key]}
+            oninput={() => onInput(key)}
+            onblur={() => onBlur(key)}
+          />
+        </label>
+      {/each}
+    </div>
+    <h2 class="second">Layout</h2>
+    <div class="choices" role="radiogroup" aria-label="Layout">
+      <button class="zen-btn choice" role="radio" aria-checked={!twoColumns} class:on={!twoColumns} onclick={() => onLayout(false)}>One column</button>
+      <button class="zen-btn choice" role="radio" aria-checked={twoColumns} class:on={twoColumns} onclick={() => onLayout(true)}>Two columns</button>
+    </div>
+    <h2 class="second">Line spacing</h2>
+    <div class="spacing" role="group" aria-label="Line spacing">
+      <button class="zen-btn step" aria-label="Tighter" disabled={lineStep <= lineMin} onclick={() => onLineStep(-1)}>−</button>
+      <span class="value" aria-live="polite">{((10 + lineStep) / 10).toFixed(1)}</span>
+      <button class="zen-btn step" aria-label="Looser" disabled={lineStep >= lineMax} onclick={() => onLineStep(1)}>+</button>
+      <button class="zen-btn choice" disabled={lineStep === 0} onclick={() => onLineStep(-lineStep)}>Reset</button>
+    </div>
   </div>
 </div>
+
 <style>
-.panel {
-  flex: none;
-  border-top: 1px solid var(--zen-border);
-  background: var(--zen-bg);
+.backdrop {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; justify-content: center; align-items: flex-start;
+  padding-top: 8vh;
+  background: rgba(28, 27, 24, 0.18);
+}
+.settings {
+  width: min(560px, calc(100% - 32px));
+  max-height: 70%;
+  overflow-y: auto;
+  box-sizing: border-box;
   padding: 14px 24px 20px;
+  background: var(--zen-panel);
+  border: 1px solid var(--zen-border); border-radius: 2px;
+  box-shadow: 0 14px 34px rgba(27, 28, 30, 0.2);
+  outline: none;
 }
 h2 {
   margin: 0 0 12px;

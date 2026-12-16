@@ -303,7 +303,7 @@ async fn save_metadata_batch(
     app: tauri::AppHandle,
     items: Vec<library::BatchItem>,
     state: State<'_, AppState>,
-) -> Result<(), library::BatchError> {
+) -> Result<Vec<String>, library::BatchError> {
     let plain = |message: String| library::BatchError { book_id: None, message };
     for it in &items {
         check_edit(&it.edit)
@@ -313,7 +313,7 @@ async fn save_metadata_batch(
     backup_once(&app, &state).map_err(plain)?;
     let path = get_path(&state).map_err(plain)?;
     let app_for_log = app.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), library::BatchError> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<String>, library::BatchError> {
         let mut conn = library::open_library_rw(&path)
             .map_err(|e| library::BatchError { book_id: None, message: e.to_string() })?;
         let moves = library::write_metadata_batch(&mut conn, &path, &items)?;
@@ -324,7 +324,15 @@ async fn save_metadata_batch(
                 let _ = app_for_log.emit("book-title-changed", serde_json::json!({ "uuid": uuid, "title": title }));
             }
         }
-        Ok(())
+        let mut notes = Vec::new();
+        for it in &items {
+            if matches!(it.edit.cover, Some(library::CoverEdit::Set { .. })) {
+                if let Err(note) = library::sync_cover_into_epub(&conn, &path, it.book_id) {
+                    notes.push(note);
+                }
+            }
+        }
+        Ok(notes)
     })
         .await
         .map_err(|e| library::BatchError { book_id: None, message: e.to_string() })?
@@ -508,6 +516,21 @@ async fn restore_backup(
     result
 }
 
+#[tauri::command]
+fn nudge_pointer(dx: i32) {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+        let mut p = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut p) != 0 {
+            SetCursorPos(p.x + dx, p.y);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = dx;
+}
+
 fn main() {
     tauri::Builder::default()
         // Must come first, so a second launch is caught before anything else starts.
@@ -561,7 +584,8 @@ fn main() {
             save_reader_position,
             reader_library_books,
             reader_replace,
-            reader_revert
+            reader_revert,
+            nudge_pointer
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -93,8 +93,8 @@ function searchNow() {
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   transform: scaleY(1.15);
 }
-.topbar-right { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 20px; padding: 0 20px; }
-.reader .topbar-right { flex: none; padding: 0 6px; }
+.topbar-right { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 20px; padding: 0 6px; }
+.reader .topbar-right { flex: none; }
 .search {
   position: absolute; left: 50%; top: 4px; z-index: 20; transform: translateX(-50%);
   width: 360px; max-width: calc(100% - 440px); box-sizing: border-box; height: 24px;

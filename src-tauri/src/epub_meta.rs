@@ -429,18 +429,25 @@ pub fn patch_epub(src: &Path, dst: &Path, meta: &Meta, cover: Option<&Path>) -> 
     let patched = patch_opf(&text, meta)?;
 
     let mut cover_entry: Option<(String, Vec<u8>)> = None;
+    // Size of the new cover, for cover pages that draw it in an SVG sized to the old one.
+    let mut cover_size: Option<(u32, u32)> = None;
     if let Some(cover_file) = cover {
         match &patched.cover {
-            Some((href, media)) if media.eq_ignore_ascii_case("image/jpeg") || media.eq_ignore_ascii_case("image/jpg") => {
+            Some((href, media)) => {
                 let decoded = percent_encoding::percent_decode_str(href).decode_utf8_lossy().to_string();
                 let entry = resolve(&opf_path, &decoded);
-                if zin.by_name(&entry).is_ok() {
-                    cover_entry = Some((entry, std::fs::read(cover_file).map_err(|e| e.to_string())?));
-                } else {
+                if zin.by_name(&entry).is_err() {
                     notes.push("the cover was not replaced: the book's cover image is missing from the file".to_string());
+                } else {
+                    match cover_bytes(cover_file, media) {
+                        Ok((bytes, size)) => {
+                            cover_size = size;
+                            cover_entry = Some((entry, bytes));
+                        }
+                        Err(e) => notes.push(format!("the cover was not replaced: {}", e)),
+                    }
                 }
             }
-            Some(_) => notes.push("the cover was not replaced: the book's own cover is not a JPEG".to_string()),
             None => notes.push("the cover was not replaced: the book has no cover image to replace".to_string()),
         }
     }
@@ -463,6 +470,11 @@ pub fn patch_epub(src: &Path, dst: &Path, meta: &Meta, cover: Option<&Path>) -> 
             let bytes: &[u8] = cover_entry.as_ref().map(|(_, b)| b.as_slice()).unwrap_or(&[]);
             zout.start_file(name.as_str(), stored).map_err(|e| e.to_string())?;
             zout.write_all(bytes).map_err(|e| e.to_string())?;
+        } else if let Some(page) =
+            resized_cover_page(&mut zin, i, &name, cover_entry.as_ref().map(|(n, _)| n.as_str()), cover_size)?
+        {
+            zout.start_file(name.as_str(), deflate).map_err(|e| e.to_string())?;
+            zout.write_all(page.as_bytes()).map_err(|e| e.to_string())?;
         } else {
             let entry = zin.by_index_raw(i).map_err(|e| e.to_string())?;
             zout.raw_copy_file(entry).map_err(|e| e.to_string())?;
@@ -470,6 +482,147 @@ pub fn patch_epub(src: &Path, dst: &Path, meta: &Meta, cover: Option<&Path>) -> 
     }
     zout.finish().map_err(|e| e.to_string())?;
     Ok(notes)
+}
+
+pub fn update_in_place(epub: &Path, meta: &Meta, cover: &Path) -> Result<(Vec<String>, u64), String> {
+    let mut tmp = epub.as_os_str().to_owned();
+    tmp.push(".pandora-tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    let result = (|| -> Result<(Vec<String>, u64), String> {
+        let notes = patch_epub(epub, &tmp, meta, Some(cover))?;
+        // The new file has to open as an EPUB before it replaces the book.
+        let check = File::open(&tmp).map_err(|e| e.to_string())?;
+        let mut z = ZipArchive::new(check).map_err(|e| e.to_string())?;
+        read_entry(&mut z, "META-INF/container.xml")?;
+        drop(z);
+        let size = std::fs::metadata(&tmp).map_err(|e| e.to_string())?.len();
+        std::fs::rename(&tmp, epub).map_err(|e| format!("could not replace the book file: {}", e))?;
+        Ok((notes, size))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn cover_bytes(cover_file: &Path, media: &str) -> Result<(Vec<u8>, Option<(u32, u32)>), String> {
+    let bytes = std::fs::read(cover_file).map_err(|e| e.to_string())?;
+    let size = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_dimensions().ok());
+    let media = media.to_ascii_lowercase();
+    if media == "image/jpeg" || media == "image/jpg" {
+        return Ok((bytes, size));
+    }
+    let format = image::ImageFormat::from_mime_type(&media)
+        .filter(|f| {
+            matches!(
+                f,
+                image::ImageFormat::Png | image::ImageFormat::Gif | image::ImageFormat::WebP | image::ImageFormat::Bmp
+            )
+        })
+        .ok_or_else(|| format!("the book's own cover is a {} image, which Pandora cannot write", media))?;
+    let img = image::load_from_memory(&bytes).map_err(|_| "the new cover is not a valid picture".to_string())?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, format).map_err(|e| format!("could not convert the cover: {}", e))?;
+    Ok((out.into_inner(), size))
+}
+
+fn resized_cover_page(
+    zin: &mut ZipArchive<File>,
+    i: usize,
+    name: &str,
+    cover: Option<&str>,
+    size: Option<(u32, u32)>,
+) -> Result<Option<String>, String> {
+    let (Some(cover), Some((w, h))) = (cover, size) else { return Ok(None) };
+    let lower = name.to_ascii_lowercase();
+    if ![".xhtml", ".html", ".htm", ".svg"].iter().any(|ext| lower.ends_with(ext)) {
+        return Ok(None);
+    }
+    let file_name = cover.rsplit('/').next().unwrap_or(cover);
+    let mut raw = Vec::new();
+    zin.by_index(i).map_err(|e| e.to_string())?.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    let Ok(doc) = String::from_utf8(raw) else { return Ok(None) };
+    if !doc.contains("<svg") || !doc.contains(file_name) {
+        return Ok(None);
+    }
+    Ok(resize_svg_cover(&doc, file_name, w, h))
+}
+
+fn resize_svg_cover(doc: &str, file_name: &str, w: u32, h: u32) -> Option<String> {
+    let mut edits: Vec<(usize, usize, String)> = vec![];
+    let mut svg: Option<(usize, usize)> = None;
+    let mut i = 0;
+    while let Some(t) = next_tag(doc, i) {
+        i = t.end;
+        if t.kind == Kind::Close {
+            continue;
+        }
+        match local(t.name) {
+            "svg" => svg = Some((t.start, t.end)),
+            "image" => {
+                let href = attr(t.attrs, "xlink:href").or_else(|| attr(t.attrs, "href")).unwrap_or_default();
+                let href = percent_encoding::percent_decode_str(&href).decode_utf8_lossy().to_string();
+                if href.rsplit('/').next() != Some(file_name) {
+                    continue;
+                }
+                let mut tag = doc[t.start..t.end].to_string();
+                for (n, v) in [("width", w), ("height", h)] {
+                    if attr(t.attrs, n).is_some() {
+                        tag = set_attr(&tag, n, &v.to_string());
+                    }
+                }
+                edits.push((t.start, t.end, tag));
+                if let Some((s, e)) = svg.take() {
+                    let svg_tag = &doc[s..e];
+                    if attr(svg_tag, "viewBox").is_some() {
+                        edits.push((s, e, set_attr(svg_tag, "viewBox", &format!("0 0 {} {}", w, h))));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_by_key(|e| e.0);
+    let mut out = String::with_capacity(doc.len());
+    let mut last = 0;
+    for (s, e, text) in edits {
+        if s < last {
+            continue;
+        }
+        out.push_str(&doc[last..s]);
+        out.push_str(&text);
+        last = e;
+    }
+    out.push_str(&doc[last..]);
+    (out != doc).then_some(out)
+}
+
+/// `tag` (a whole tag, `<` to `>`) with attribute `name` set to `value`, added if missing.
+fn set_attr(tag: &str, name: &str, value: &str) -> String {
+    let mut from = 0;
+    while let Some(p) = tag[from..].find(name) {
+        let at = from + p;
+        from = at + name.len();
+        if at == 0 || !tag[..at].ends_with(char::is_whitespace) {
+            continue;
+        }
+        let after = &tag[at + name.len()..];
+        let t1 = after.len() - after.trim_start().len();
+        let Some(rest) = after.trim_start().strip_prefix('=') else { continue };
+        let t2 = rest.len() - rest.trim_start().len();
+        let Some(q) = rest.trim_start().chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+        let start = at + name.len() + t1 + 1 + t2 + 1;
+        let Some(len) = tag[start..].find(q) else { return tag.to_string() };
+        return format!("{}{}{}", &tag[..start], value, &tag[start + len..]);
+    }
+    let at = if tag.ends_with("/>") { tag.len() - 2 } else { tag.len() - 1 };
+    format!("{} {}=\"{}\"{}", tag[..at].trim_end(), name, value, &tag[at..])
 }
 
 #[cfg(test)]
@@ -610,6 +763,33 @@ mod tests {
         let mut text = String::new();
         out.by_name("OEBPS/text.xhtml").unwrap().read_to_string(&mut text).unwrap();
         assert_eq!(text, "<html/>");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_svg_cover_page_is_resized_to_the_new_cover() {
+        let page = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="100%" viewBox="0 0 600 800" preserveAspectRatio="none"><image width="600" height="800" xlink:href="cover.jpeg"/></svg>"#;
+        let out = resize_svg_cover(page, "cover.jpeg", 1000, 1500).unwrap();
+        assert_eq!(
+            out,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="100%" viewBox="0 0 1000 1500" preserveAspectRatio="none"><image width="1000" height="1500" xlink:href="cover.jpeg"/></svg>"#
+        );
+        // A page with some other picture is left alone.
+        assert!(resize_svg_cover(page, "other.jpg", 1000, 1500).is_none());
+    }
+
+    #[test]
+    fn a_png_cover_gets_a_png_replacement() {
+        let dir = std::env::temp_dir().join(format!("pandora-cover-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let jpg = dir.join("cover.jpg");
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 6))
+            .save_with_format(&jpg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let (bytes, size) = cover_bytes(&jpg, "image/png").unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"));
+        assert_eq!(size, Some((4, 6)));
+        assert!(cover_bytes(&jpg, "image/tiff").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

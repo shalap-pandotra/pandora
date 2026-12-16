@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "reader",
   "description": "Capability for the reader windows",
-  "windows": ["reader-*"],
+  "windows": [
+    "reader-*"
+  ],
   "permissions": [
     "core:default",
     "opener:default",
@@ -13,6 +15,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-set-title",
     "core:window:allow-set-fullscreen",
+    "allow-nudge-pointer",
     "dialog:default",
     "allow-reader-load",
     "allow-reader-revert",
