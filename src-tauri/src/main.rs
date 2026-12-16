@@ -517,18 +517,40 @@ async fn restore_backup(
 }
 
 #[tauri::command]
-fn nudge_pointer(dx: i32) {
+fn nudge_pointer() {
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::Foundation::POINT;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, GetSystemMetrics, SetCursorPos, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
         let mut p = POINT { x: 0, y: 0 };
-        if GetCursorPos(&mut p) != 0 {
-            SetCursorPos(p.x + dx, p.y);
+        if GetCursorPos(&mut p) == 0 {
+            return;
         }
+        let (vx, vy) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+        let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        if vw < 2 || vh < 2 {
+            return;
+        }
+        // Absolute input runs from 0 to 65535 across the whole desktop.
+        let scale = |v: i32, origin: i32, size: i32| ((v - origin) as i64 * 65535 / (size - 1) as i64) as i32;
+        let mut input = INPUT::default();
+        input.r#type = INPUT_MOUSE;
+        input.Anonymous.mi.dx = scale(p.x + 2, vx, vw);
+        input.Anonymous.mi.dy = scale(p.y, vy, vh);
+        input.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+        let (x, y) = (p.x, p.y);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            SetCursorPos(x, y);
+        });
     }
-    #[cfg(not(windows))]
-    let _ = dx;
 }
 
 fn main() {

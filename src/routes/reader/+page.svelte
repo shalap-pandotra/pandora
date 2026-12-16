@@ -1497,10 +1497,8 @@ function onPointerMove(/** @type {MouseEvent} */ e) {
     if (pickerOpen || tocOpen || panelOpen || outside) return;
     pointerIdle = true;
     requestAnimationFrame(() => {
-      ignoreMovesUntil = performance.now() + 200;
-      invoke('nudge_pointer', { dx: 1 })
-        .then(() => setTimeout(() => invoke('nudge_pointer', { dx: -1 }).catch(() => {}), 40))
-        .catch(() => {});
+      ignoreMovesUntil = performance.now() + 300;
+      invoke('nudge_pointer').catch(() => {});
     });
   }, IDLE_MS);
 }
@@ -1736,7 +1734,6 @@ onMount(() => {
   return () => {
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('wheel', onWheel);
-    window.removeEventListener('mousedown', onPointerMove);
     window.removeEventListener('mousemove', onPointerMove);
     window.removeEventListener('mousedown', onPointerMove);
     window.removeEventListener('blur', showPointer);
@@ -1869,5 +1866,4 @@ area reaches past the edges by the difference (see applyLayout). */
   color: var(--zen-text-secondary); background: transparent; border: 1px solid var(--zen-border);
 }
 .ask-actions .go { color: #fff; background: var(--zen-red); border-color: var(--zen-red); }
-.reading.idle { border-top: 4px solid red; }
 </style>
