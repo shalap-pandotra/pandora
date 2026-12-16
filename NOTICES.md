@@ -34,6 +34,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### ebook-rs
+
+AZW3 (Kindle) books are read with [ebook-rs](https://github.com/SV-stark/ebook-rs) by SV-Stark, licensed under the MIT licence. It is included in `crates/ebook-rs` in a modified form: its KF8 (AZW3) reader was rewritten for Pandora, porting the approach of foliate-js's `mobi.js` (MIT, above). The changes are listed in `crates/ebook-rs/PANDORA-PATCHES.md`. The original copyright notice and licence follow.
+
+```
+MIT License
+
+Copyright (c) 2026 SV-Stark
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Fonts
 
 **Fraunces**, Copyright 2018 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces), and **Public Sans**, Copyright 2015 The Public Sans Project Authors (https://github.com/uswds/public-sans), are licensed under the SIL Open Font License, Version 1.1. The licence text is at the end of this file.
@@ -65,9 +93,12 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | Crate | Version | Licence | Authors |
 |---|---|---|---|
 | [adler2](https://github.com/oyvindln/adler2) | 2.0.1 | 0BSD OR Apache-2.0 OR MIT | Jonas Schievink; oyvindln |
+| [aes](https://github.com/RustCrypto/block-ciphers) | 0.9.4 | MIT OR Apache-2.0 | RustCrypto Developers |
+| [ahash](https://github.com/tkaitchuck/ahash) | 0.8.17 | MIT OR Apache-2.0 | Tom Kaitchuck |
 | [aho-corasick](https://github.com/BurntSushi/aho-corasick) | 1.1.5 | MIT OR Unlicense | Andrew Gallant |
 | [alloc-no-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib) | 2.0.4 | BSD-3-Clause | Daniel Reiter Horn |
 | [alloc-stdlib](https://github.com/dropbox/rust-alloc-no-stdlib) | 0.2.4 | BSD-3-Clause | Daniel Reiter Horn |
+| [allocator-api2](https://github.com/zakarumych/allocator-api2) | 0.2.22 | MIT OR Apache-2.0 | Zakarum |
 | [android_system_properties](https://github.com/nical/android_system_properties) | 0.1.6 | Apache-2.0 OR MIT | Nicolas Silva |
 | [anyhow](https://github.com/dtolnay/anyhow) | 1.0.104 | Apache-2.0 OR MIT | David Tolnay |
 | [async-broadcast](https://github.com/smol-rs/async-broadcast) | 0.7.2 | Apache-2.0 OR MIT | Stjepan Glavina; Yoshua Wuyts; Zeeshan Ali Khan |
@@ -91,6 +122,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [bitflags](https://github.com/bitflags/bitflags) | 1.3.2 | Apache-2.0 OR MIT | The Rust Project Developers |
 | [bitflags](https://github.com/bitflags/bitflags) | 2.13.2 | Apache-2.0 OR MIT | The Rust Project Developers |
 | [block-buffer](https://github.com/RustCrypto/utils) | 0.10.4 | Apache-2.0 OR MIT | RustCrypto Developers |
+| [block-padding](https://github.com/RustCrypto/utils) | 0.4.2 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [block2](https://github.com/madsmtm/objc2) | 0.6.2 | MIT | Mads Marquart |
 | [blocking](https://github.com/smol-rs/blocking) | 1.7.0 | Apache-2.0 OR MIT |  |
 | [brotli](https://github.com/dropbox/rust-brotli) | 8.0.4 | BSD-3-Clause AND MIT | Daniel Reiter Horn; The Brotli Authors |
@@ -106,23 +138,32 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [camino](https://github.com/camino-rs/camino) | 1.2.6 | Apache-2.0 OR MIT | Without Boats; Ashley Williams; Steve Klabnik; Rain |
 | [cargo-platform](https://github.com/rust-lang/cargo) | 0.1.9 | Apache-2.0 OR MIT |  |
 | [cargo_metadata](https://github.com/oli-obk/cargo_metadata) | 0.19.2 | MIT | Oliver Schneider |
+| [castaway](https://github.com/sagebind/castaway) | 0.2.4 | MIT | Stephen M. Coakley |
+| [cbc](https://github.com/RustCrypto/block-modes) | 0.2.1 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [cesu8](https://github.com/emk/cesu8-rs) | 1.1.0 | Apache-2.0 OR MIT | Eric Kidd |
 | [cfb](https://github.com/mdsteele/rust-cfb) | 0.7.3 | MIT | Matthew D. Steele |
 | [cfg-if](https://github.com/rust-lang/cfg-if) | 1.0.5 | Apache-2.0 OR MIT | Alex Crichton |
 | [chrono](https://github.com/chronotope/chrono) | 0.4.45 | Apache-2.0 OR MIT |  |
+| [cipher](https://github.com/RustCrypto/traits) | 0.5.2 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [color_quant](https://github.com/image-rs/color_quant.git) | 1.1.0 | MIT | nwin |
 | [combine](https://github.com/Marwes/combine) | 4.6.8 | MIT | Markus Westerlind |
+| [compact_str](https://github.com/ParkMyCar/compact_str) | 0.10.0 | MIT | Parker Timmerman |
 | [concurrent-queue](https://github.com/smol-rs/concurrent-queue) | 2.5.0 | Apache-2.0 OR MIT | Stjepan Glavina; Taiki Endo; John Nunley |
+| [constant_time_eq](https://codeberg.org/cesarb/constant_time_eq) | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Cesar Eduardo Barros |
 | [cookie](https://github.com/SergioBenitez/cookie-rs) | 0.18.2 | Apache-2.0 OR MIT | Sergio Benitez; Alex Crichton |
 | [core-foundation](https://github.com/servo/core-foundation-rs) | 0.10.1 | Apache-2.0 OR MIT | The Servo Project Developers |
 | [core-foundation-sys](https://github.com/servo/core-foundation-rs) | 0.8.7 | Apache-2.0 OR MIT | The Servo Project Developers |
 | [core-graphics](https://github.com/servo/core-foundation-rs) | 0.25.0 | Apache-2.0 OR MIT | The Servo Project Developers |
 | [core-graphics-types](https://github.com/servo/core-foundation-rs) | 0.2.0 | Apache-2.0 OR MIT | The Servo Project Developers |
+| [core_detect](https://github.com/thomcc/core_detect) | 1.0.0 | MIT OR Apache-2.0 | Thom Chiovoloni |
+| [cpubits](https://github.com/RustCrypto/utils) | 0.1.1 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [cpufeatures](https://github.com/RustCrypto/utils) | 0.2.17 | Apache-2.0 OR MIT | RustCrypto Developers |
+| [cpufeatures](https://github.com/RustCrypto/utils) | 0.3.2 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [crc32fast](https://github.com/srijs/rust-crc32fast) | 1.5.2 | Apache-2.0 OR MIT | Sam Rijs; Alex Crichton |
 | [crossbeam-channel](https://github.com/crossbeam-rs/crossbeam) | 0.5.17 | Apache-2.0 OR MIT |  |
 | [crossbeam-utils](https://github.com/crossbeam-rs/crossbeam) | 0.8.23 | Apache-2.0 OR MIT |  |
 | [crypto-common](https://github.com/RustCrypto/traits) | 0.1.7 | Apache-2.0 OR MIT | RustCrypto Developers |
+| [crypto-common](https://github.com/RustCrypto/traits) | 0.2.2 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [cssparser](https://github.com/servo/rust-cssparser) | 0.36.0 | MPL-2.0 | Simon Sapin |
 | [cssparser-macros](https://github.com/servo/rust-cssparser) | 0.6.1 | MPL-2.0 | Simon Sapin |
 | [ctor](https://github.com/mmastrac/rust-ctor) | 0.8.0 | Apache-2.0 OR MIT | Matt Mastracci |
@@ -154,7 +195,9 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [dtor-proc-macro](https://github.com/mmastrac/rust-ctor) | 0.0.6 | Apache-2.0 OR MIT | Matt Mastracci |
 | [dunce](https://gitlab.com/kornelski/dunce) | 1.0.5 | Apache-2.0 OR CC0-1.0 OR MIT-0 | Kornel |
 | [dyn-clone](https://github.com/dtolnay/dyn-clone) | 1.0.20 | Apache-2.0 OR MIT | David Tolnay |
+| [ebook-rs](https://github.com/SV-stark/ebook-rs) | 0.21.2 | MIT | SV-Stark |
 | [embed_plist](https://github.com/nvzqz/embed-plist-rs) | 1.2.2 | Apache-2.0 OR MIT | Nikolai Vazquez |
+| [encoding_rs](https://github.com/hsivonen/encoding_rs) | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | Henri Sivonen |
 | [endi](https://github.com/zeenix/endi) | 1.1.1 | MIT | Zeeshan Ali Khan |
 | [enumflags2](https://github.com/meithecatte/enumflags2) | 0.7.12 | Apache-2.0 OR MIT | maik klein; Maja Kądziołka |
 | [enumflags2_derive](https://github.com/meithecatte/enumflags2) | 0.7.12 | Apache-2.0 OR MIT | maik klein; Maja Kądziołka |
@@ -170,6 +213,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [field-offset](https://github.com/Diggsey/rust-field-offset) | 0.3.6 | Apache-2.0 OR MIT | Diggory Blake |
 | [flate2](https://github.com/rust-lang/flate2-rs) | 1.1.10 | Apache-2.0 OR MIT | Alex Crichton; Josh Triplett |
 | [fnv](https://github.com/servo/rust-fnv) | 1.0.7 | Apache-2.0 OR MIT | Alex Crichton |
+| [foldhash](https://github.com/orlp/foldhash) | 0.1.5 | Zlib | Orson Peters |
 | [foldhash](https://github.com/orlp/foldhash) | 0.2.0 | Zlib | Orson Peters |
 | [foreign-types](https://github.com/sfackler/foreign-types) | 0.5.0 | Apache-2.0 OR MIT | Steven Fackler |
 | [foreign-types-macros](https://github.com/sfackler/foreign-types) | 0.2.4 | Apache-2.0 OR MIT | Steven Fackler |
@@ -206,6 +250,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [gtk-sys](https://github.com/gtk-rs/gtk3-rs) | 0.18.2 | MIT | The gtk-rs Project Developers |
 | [gtk3-macros](https://github.com/gtk-rs/gtk3-rs) | 0.18.2 | MIT | The gtk-rs Project Developers |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.12.3 | Apache-2.0 OR MIT | Amanieu d'Antras |
+| [hashbrown](https://github.com/rust-lang/hashbrown) | 0.15.5 | MIT OR Apache-2.0 | Amanieu d'Antras |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.16.1 | Apache-2.0 OR MIT | Amanieu d'Antras |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.17.1 | Apache-2.0 OR MIT |  |
 | [hashlink](https://github.com/djc/hashlink) | 0.12.2 | Apache-2.0 OR MIT |  |
@@ -219,6 +264,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [http-body-util](https://github.com/hyperium/http-body) | 0.1.5 | MIT | Carl Lerche; Lucio Franco; Sean McArthur |
 | [http-range](https://github.com/bancek/rust-http-range.git) | 0.1.5 | MIT | Luka Zakrajšek |
 | [httparse](https://github.com/seanmonstar/httparse) | 1.10.1 | Apache-2.0 OR MIT | Sean McArthur |
+| [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [hyper](https://github.com/hyperium/hyper) | 1.11.1 | MIT | Sean McArthur |
 | [hyper-util](https://github.com/hyperium/hyper-util) | 0.1.20 | MIT | Sean McArthur |
 | [iana-time-zone](https://github.com/strawlab/iana-time-zone) | 0.1.65 | Apache-2.0 OR MIT | Andrew Straw; René Kijewski; Ryan Lopopolo |
@@ -239,6 +285,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [indexmap](https://github.com/bluss/indexmap) | 1.9.3 | Apache-2.0 OR MIT |  |
 | [indexmap](https://github.com/indexmap-rs/indexmap) | 2.14.2 | Apache-2.0 OR MIT |  |
 | [infer](https://github.com/bojand/infer) | 0.19.0 | MIT | Bojan |
+| [inout](https://github.com/RustCrypto/utils) | 0.2.6 | MIT OR Apache-2.0 | RustCrypto Developers |
 | [ipnet](https://github.com/krisprice/ipnet) | 2.12.2 | Apache-2.0 OR MIT | Kris Price |
 | [is-docker](https://github.com/TheLarkInn/is-docker) | 0.2.0 | MIT | Sean Larkin |
 | [is-wsl](https://github.com/TheLarkInn/is-wsl) | 0.4.0 | MIT | Sean Larkin |
@@ -279,6 +326,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [mio](https://github.com/tokio-rs/mio) | 1.2.3 | MIT | Carl Lerche; Thomas de Zeeuw; Tokio Contributors |
 | [moxcms](https://github.com/awxkee/moxcms.git) | 0.8.1 | Apache-2.0 OR BSD-3-Clause | Radzivon Bartoshyk |
 | [muda](https://github.com/tauri-apps/muda) | 0.19.3 | Apache-2.0 OR MIT |  |
+| [multiversion_no_op](https://github.com/hsivonen/multiversion_no_op) | 1.0.0 | Apache-2.0 OR MIT | Henri Sivonen |
 | [ndk](https://github.com/rust-mobile/ndk) | 0.9.0 | Apache-2.0 OR MIT | The Rust Mobile contributors |
 | [ndk-sys](https://github.com/rust-mobile/ndk) | 0.6.0+11769913 | Apache-2.0 OR MIT | The Rust Windowing contributors |
 | [new_debug_unreachable](https://github.com/mbrubeck/rust-debug-unreachable) | 1.0.6 | MIT | Matt Brubeck; Jonathan Reem |
@@ -353,6 +401,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [regex-syntax](https://github.com/rust-lang/regex) | 0.8.11 | Apache-2.0 OR MIT | The Rust Project Developers; Andrew Gallant |
 | [reqwest](https://github.com/seanmonstar/reqwest) | 0.13.5 | Apache-2.0 OR MIT | Sean McArthur |
 | [rfd](https://github.com/PolyMeilex/rfd) | 0.16.0 | MIT | Poly |
+| [roxmltree](https://github.com/RazrFalcon/roxmltree) | 0.21.3 | MIT OR Apache-2.0 | Yevhenii Reizner |
 | rsqlite-vfs | 0.1.1 | MIT |  |
 | [rusqlite](https://github.com/rusqlite/rusqlite) | 0.40.2 | MIT | The rusqlite developers |
 | [rustc-hash](https://github.com/rust-lang/rustc-hash) | 2.1.3 | Apache-2.0 OR MIT | The Rust Project Developers |
@@ -380,9 +429,11 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [serialize-to-javascript](https://github.com/chippers/serialize-to-javascript) | 0.1.2 | Apache-2.0 OR MIT | Chip Reed |
 | [serialize-to-javascript-impl](https://github.com/chippers/serialize-to-javascript) | 0.1.2 | Apache-2.0 OR MIT | Chip Reed |
 | [servo_arc](https://github.com/servo/stylo) | 0.4.3 | Apache-2.0 OR MIT | The Servo Project Developers |
+| [sha1_smol](https://github.com/mitsuhiko/sha1-smol) | 1.0.1 | BSD-3-Clause | Armin Ronacher |
 | [sha2](https://github.com/RustCrypto/hashes) | 0.10.9 | Apache-2.0 OR MIT | RustCrypto Developers |
 | [signal-hook-registry](https://github.com/vorner/signal-hook) | 1.4.8 | Apache-2.0 OR MIT | Michal 'vorner' Vaner; Masaki Hara |
 | [simd-adler32](https://github.com/mcountryman/simd-adler32) | 0.3.10 | MIT | Marvin Countryman |
+| [simdutf8](https://github.com/rusticstuff/simdutf8) | 0.1.5 | MIT OR Apache-2.0 | Hans Kratz |
 | [siphasher](https://github.com/jedisct1/rust-siphash) | 1.0.3 | Apache-2.0 OR MIT | Frank Denis |
 | [slab](https://github.com/tokio-rs/slab) | 0.4.12 | MIT | Carl Lerche |
 | [smallvec](https://github.com/servo/rust-smallvec) | 1.16.1 | Apache-2.0 OR MIT | The Servo Project Developers |
@@ -392,6 +443,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [soup3-sys](https://gitlab.gnome.org/World/Rust/soup3-rs) | 0.5.0 | MIT | The Gtk-rs Project Developers |
 | [sqlite-wasm-rs](https://github.com/Spxg/sqlite-wasm-rs) | 0.5.5 | MIT | Spxg |
 | [stable_deref_trait](https://github.com/storyyeller/stable_deref_trait) | 1.2.1 | Apache-2.0 OR MIT | Robert Grosse |
+| [static_assertions](https://github.com/nvzqz/static-assertions-rs) | 1.1.0 | MIT OR Apache-2.0 | Nikolai Vazquez |
 | [string_cache](https://github.com/servo/string-cache) | 0.9.0 | Apache-2.0 OR MIT | The Servo Project Developers |
 | [strsim](https://github.com/rapidfuzz/strsim-rs) | 0.11.1 | MIT | Danny Guo; maxbachmann |
 | [swift-rs](https://github.com/Brendonovich/swift-rs) | 1.0.8 | Apache-2.0 OR MIT | The swift-rs contributors |
@@ -442,7 +494,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [tracing-core](https://github.com/tokio-rs/tracing) | 0.1.36 | MIT | Tokio Contributors |
 | [tray-icon](https://github.com/tauri-apps/tray-icon) | 0.24.2 | Apache-2.0 OR MIT |  |
 | [try-lock](https://github.com/seanmonstar/try-lock) | 0.2.5 | MIT | Sean McArthur |
-| [typed-path](https://github.com/chipsenkbeil/typed-path) | 0.12.3 | Apache-2.0 OR MIT | Chip Senkbeil |
+| [typed-path](https://github.com/chipsenkbeil/typed-path) | 0.13.0 | MIT OR Apache-2.0 | Chip Senkbeil |
 | [typeid](https://github.com/dtolnay/typeid) | 1.0.3 | Apache-2.0 OR MIT | David Tolnay |
 | [typenum](https://github.com/paholg/typenum) | 1.20.1 | Apache-2.0 OR MIT |  |
 | [uds_windows](https://github.com/haraldh/rust_uds_windows) | 1.2.1 | MIT | Azure IoT Edge Devs; Harald Hoyer |
@@ -475,6 +527,7 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [webview2-com-macros](https://github.com/wravery/webview2-rs) | 0.8.1 | MIT |  |
 | [webview2-com-sys](https://github.com/wravery/webview2-rs) | 0.38.2 | MIT |  |
 | [weezl](https://github.com/image-rs/weezl) | 0.1.12 | Apache-2.0 OR MIT | The image-rs Developers |
+| [whatlang](https://github.com/greyblake/whatlang-rs) | 0.18.0 | MIT | Serhii Potapov |
 | [winapi](https://github.com/retep998/winapi-rs) | 0.3.9 | Apache-2.0 OR MIT | Peter Atashian |
 | [winapi-i686-pc-windows-gnu](https://github.com/retep998/winapi-rs) | 0.4.0 | Apache-2.0 OR MIT | Peter Atashian |
 | [winapi-util](https://github.com/BurntSushi/winapi-util) | 0.1.11 | MIT OR Unlicense | Andrew Gallant |
@@ -539,12 +592,16 @@ Pandora is built on [Tauri](https://tauri.app) and the crates below. Five of the
 | [zbus_macros](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT | Marc-André Lureau; Zeeshan Ali Khan |
 | [zbus_names](https://github.com/z-galaxy/zbus/) | 4.3.4 | MIT | Zeeshan Ali Khan |
 | [zcheapstr](https://github.com/z-galaxy/zcheapstr/) | 1.1.0 | MIT | Zeeshan Ali Khan |
+| [zerocopy](https://github.com/google/zerocopy) | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |  |
+| [zerocopy-derive](https://github.com/google/zerocopy) | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |  |
 | [zerofrom](https://github.com/unicode-org/icu4x) | 0.1.8 | Unicode-3.0 | The ICU4X Project Developers |
 | [zerofrom-derive](https://github.com/unicode-org/icu4x) | 0.1.8 | Unicode-3.0 | Manish Goregaokar |
+| [zeroize](https://github.com/RustCrypto/utils) | 1.9.2 | Apache-2.0 OR MIT | The RustCrypto Project Developers |
+| [zeroize_derive](https://github.com/RustCrypto/utils) | 1.5.0 | Apache-2.0 OR MIT | The RustCrypto Project Developers |
 | [zerotrie](https://github.com/unicode-org/icu4x) | 0.2.5 | Unicode-3.0 | The ICU4X Project Developers |
 | [zerovec](https://github.com/unicode-org/icu4x) | 0.11.8 | Unicode-3.0 | The ICU4X Project Developers |
 | [zerovec-derive](https://github.com/unicode-org/icu4x) | 0.11.6 | Unicode-3.0 | Manish Goregaokar |
-| [zip](https://github.com/zip-rs/zip2) | 9.0.1 | MIT | Mathijs van de Nes; Marli Frost; Ryan Levick; Chris Hennick |
+| [zip](https://github.com/zip-rs/zip2) | 9.9.0 | MIT | Mathijs van de Nes; Marli Frost; Ryan Levick; Chris Hennick |
 | [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | 0.6.8 | Zlib |  |
 | [zmij](https://github.com/dtolnay/zmij) | 1.0.23 | MIT | David Tolnay |
 | [zune-core](https://github.com/etemesi254/zune-image) | 0.5.3 | Apache-2.0 OR MIT OR Zlib |  |

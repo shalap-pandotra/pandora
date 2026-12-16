@@ -1,0 +1,212 @@
+# ebook-rs 0.21.2, vendored and patched for Pandora (see PANDORA-PATCHES.md).
+# Trimmed from the crates.io manifest: tests, examples, docs and profiles removed.
+
+[package]
+edition = "2024"
+rust-version = "1.88"
+name = "ebook-rs"
+version = "0.21.2"
+authors = ["SV-Stark"]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Pure Rust multi-format eBook engine (EPUB 2/3, MOBI, AZW3, KFX, FB2, LIT, CBZ, PDF, ODT, DOCX, RTF, TXT, MD) featuring Mozilla UniFFI, Readium CFI/LCP, SpeechSynthesis TTS sync, CJK vertical/RTL reflow, EPUB3 optimizer, AI RAG BM25 chunking, zero-copy search, Zstd caching, Python/WASM bindings, and native MCP server."
+homepage = "https://sv-stark.github.io/ebook-rs/"
+readme = "README.md"
+keywords = [
+    "epub",
+    "reader",
+    "ebook",
+    "parser",
+    "cfi",
+]
+categories = [
+    "parsing",
+    "web-programming",
+]
+license = "MIT"
+repository = "https://github.com/SV-stark/ebook-rs"
+
+[features]
+async = ["dep:tokio"]
+default = [
+    "server",
+    "opds",
+    "parallel",
+    "mmap",
+    "serde",
+    "mcp",
+]
+ffi = []
+mcp = []
+mimalloc = ["dep:mimalloc"]
+mmap = ["dep:memmap2"]
+opds = []
+parallel = ["dep:rayon"]
+pdf = ["dep:unpdf"]
+python = ["dep:pyo3"]
+serde = []
+server = [
+    "dep:tiny_http",
+    "dep:url",
+    "dep:lexopt",
+]
+uniffi = ["dep:uniffi"]
+wasm = [
+    "dep:wasm-bindgen",
+    "dep:getrandom",
+]
+zstd = ["dep:zstd"]
+
+[lib]
+name = "ebook_rs"
+crate-type = [
+    "cdylib",
+    "rlib",
+]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ebook-rs"
+path = "src/main.rs"
+required-features = ["server"]
+
+[dependencies.aes]
+version = "0.9"
+
+[dependencies.ahash]
+version = "0.8"
+features = ["serde"]
+
+[dependencies.base64]
+version = "0.23"
+
+[dependencies.cbc]
+version = "0.2"
+features = ["alloc"]
+
+[dependencies.compact_str]
+version = "0.10"
+features = ["serde"]
+
+[dependencies.encoding_rs]
+version = "0.8"
+
+[dependencies.flate2]
+version = "1.1"
+features = ["zlib-rs"]
+
+[dependencies.getrandom]
+version = "0.3"
+features = ["wasm_js"]
+optional = true
+
+[dependencies.lexopt]
+version = "0.3"
+optional = true
+
+[dependencies.memchr]
+version = "2.8"
+
+[dependencies.memmap2]
+version = "0.9"
+optional = true
+
+[dependencies.mimalloc]
+version = "0.1"
+optional = true
+default-features = false
+
+[dependencies.parking_lot]
+version = "0.12"
+
+[dependencies.percent-encoding]
+version = "2.3"
+
+[dependencies.pyo3]
+version = "0.29"
+features = [
+    "extension-module",
+    "abi3-py38",
+]
+optional = true
+
+[dependencies.rayon]
+version = "1.12"
+optional = true
+
+[dependencies.regex]
+version = "1.13"
+
+[dependencies.roxmltree]
+version = "0.21"
+
+[dependencies.serde]
+version = "1.0"
+features = ["derive"]
+
+[dependencies.serde_json]
+version = "1.0"
+
+[dependencies.sha1_smol]
+version = "1.0"
+
+[dependencies.simdutf8]
+version = "0.1"
+
+[dependencies.tiny_http]
+version = "0.12"
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = [
+    "rt",
+    "fs",
+    "io-util",
+]
+optional = true
+
+[dependencies.uniffi]
+version = "0.28"
+optional = true
+
+[dependencies.unpdf]
+version = "0.51"
+features = [
+    "fast-parse",
+    "refine",
+]
+optional = true
+default-features = false
+
+[dependencies.url]
+version = "2.5"
+optional = true
+
+[dependencies.wasm-bindgen]
+version = "0.2"
+optional = true
+
+[dependencies.whatlang]
+version = "0.18"
+
+[dependencies.zip]
+version = "9.1"
+features = ["deflate-flate2"]
+default-features = false
+
+[dependencies.zstd]
+version = "0.13"
+optional = true
+
+[lints.clippy]
+fallible_impl_from = "warn"
+needless_pass_by_value = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
