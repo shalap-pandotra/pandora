@@ -99,7 +99,7 @@ onMount(() => {
       {:else if loadError}
         <div class="note">{loadError}</div>
       {:else if !matches.length}
-        <div class="note">{books.length ? 'No books match.' : 'The library has no EPUB books.'}</div>
+        <div class="note">{books.length ? 'No books match.' : 'The library has no EPUB or AZW3 books.'}</div>
       {:else}
         {#each matches.slice(0, SHOWN) as book, i (book.id)}
           <button

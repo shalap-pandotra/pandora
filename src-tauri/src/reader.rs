@@ -56,19 +56,19 @@ impl OpenedBook {
 
 pub const PROTOCOL: &str = "book";
 
-/// Opens a file as a zip and checks that it is an EPUB a reader window can show.
-fn check_file(path: &std::path::Path) -> Result<(), String> {
+fn check_file(app: &AppHandle, path: &std::path::Path) -> Result<(), String> {
     if !path.is_file() {
         return Err("That file is missing".to_string());
     }
-    let file = File::open(path).map_err(|e| e.to_string())?;
+    let readable = crate::book_cache::readable(app, path)?;
+    let file = File::open(&readable).map_err(|e| e.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|_| "That file isn't a readable EPUB".to_string())?;
     check_epub(&mut archive)
 }
 /// Opens a reader window for the file at `path`. The window loads the file itself once it is ready.
 /// A file that cannot be shown is refused here, before any window opens for it.
 pub fn open_window(app: &AppHandle, path: PathBuf, uuid: Option<String>) -> Result<(), String> {
-    check_file(&path)?;
+    check_file(app, &path)?;
     let state = app.state::<ReaderState>();
     let label = format!("reader-{}", state.next_id.fetch_add(1, Ordering::Relaxed) + 1);
     if let Some(uuid) = uuid {
@@ -105,7 +105,7 @@ fn read_book(path: &std::path::Path) -> Result<Vec<u8>, String> {
 pub fn load(app: &AppHandle, label: &str) -> Result<OpenedBook, String> {
     let state = app.state::<ReaderState>();
     let path = state.files.lock().unwrap_or_else(PoisonError::into_inner).get(label).cloned().ok_or("No book for this window")?;
-    let bytes = read_book(&path)?;
+    let bytes = read_book(&crate::book_cache::readable(app, &path)?)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut entries = Vec::with_capacity(archive.len());
     for i in 0..archive.len() {
@@ -130,7 +130,7 @@ pub fn load(app: &AppHandle, label: &str) -> Result<OpenedBook, String> {
 /// to open. The window then loads it the same way as its first one. A file that does not
 /// open is refused here, so the book being read stays open.
 pub fn replace(app: &AppHandle, label: &str, path: PathBuf, uuid: Option<String>) -> Result<(), String> {
-    check_file(&path)?;
+    check_file(app, &path)?;
     {
         let state = app.state::<ReaderState>();
         let now = state.files.lock().unwrap_or_else(PoisonError::into_inner).get(label).cloned();

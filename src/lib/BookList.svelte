@@ -55,7 +55,7 @@ async function addBooks() {
     multiple: true,
     directory: false,
     filters: [
-      { name: 'EPUB books', extensions: ['epub'] },
+      { name: 'Books', extensions: ['epub', 'azw3'] },
       { name: 'All files', extensions: ['*'] }
     ]
   });

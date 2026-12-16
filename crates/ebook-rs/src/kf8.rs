@@ -239,6 +239,123 @@ fn read_index(recs: &Records, idx: usize) -> Result<IndexData, String> {
     Ok(IndexData { table, cncx })
 }
 
+// ---- HUFF/CDIC ------------------------------------------------------------------------------
+
+/// The Huffman decoder Amazon's tools use for book text: a HUFF record with two code tables and
+/// CDIC records holding the dictionary of phrases the codes stand for. A phrase can itself be
+/// compressed; it is decompressed the first time it is used and kept that way. Port of foliate-js
+/// `huffcdic`.
+struct HuffCdic {
+    /// By the first byte of the bits: (whole code found, code length, value).
+    table1: Vec<(bool, u32, u32)>,
+    /// By code length (1 to 32): (lowest code of that length, value).
+    table2: Vec<(u32, u32)>,
+    /// Each phrase, and whether it is plain already.
+    dictionary: Vec<(Vec<u8>, bool)>,
+}
+
+impl HuffCdic {
+    fn read(recs: &Records, first: usize, count: usize) -> Result<Self, String> {
+        let huff = recs.rel(first).ok_or("HUFF record missing")?;
+        if huff.get(0..4) != Some(b"HUFF") {
+            return Err("invalid HUFF record".into());
+        }
+        let offset1 = be32(huff, 8).ok_or("short HUFF record")? as usize;
+        let offset2 = be32(huff, 12).ok_or("short HUFF record")? as usize;
+        let mut table1 = Vec::with_capacity(256);
+        for i in 0..256 {
+            let x = be32(huff, offset1 + i * 4).ok_or("short HUFF table")?;
+            table1.push((x & 0x80 != 0, x & 0x1f, x >> 8));
+        }
+        let mut table2 = vec![(0, 0)];
+        for i in 0..32 {
+            let at = offset2 + i * 8;
+            table2.push((
+                be32(huff, at).ok_or("short HUFF table")?,
+                be32(huff, at + 4).ok_or("short HUFF table")?,
+            ));
+        }
+
+        let mut dictionary: Vec<(Vec<u8>, bool)> = Vec::new();
+        for i in 1..count {
+            let rec = recs.rel(first + i).ok_or("CDIC record missing")?;
+            if rec.get(0..4) != Some(b"CDIC") {
+                return Err("invalid CDIC record".into());
+            }
+            let header_len = be32(rec, 4).ok_or("short CDIC record")? as usize;
+            let total = be32(rec, 8).ok_or("short CDIC record")? as usize;
+            let code_len = be32(rec, 12).ok_or("short CDIC record")?;
+            // `total` counts entries across all CDIC records; this one holds at most 2^code_len.
+            let n = (1usize << code_len.min(20)).min(total.saturating_sub(dictionary.len()));
+            let buf = rec.get(header_len..).ok_or("short CDIC record")?;
+            for j in 0..n {
+                let off = be16(buf, j * 2).ok_or("short CDIC index")? as usize;
+                let x = be16(buf, off).ok_or("bad CDIC entry")?;
+                let len = (x & 0x7fff) as usize;
+                let phrase = buf.get(off + 2..off + 2 + len).ok_or("bad CDIC entry")?;
+                dictionary.push((phrase.to_vec(), x & 0x8000 != 0));
+            }
+        }
+        Ok(Self {
+            table1,
+            table2,
+            dictionary,
+        })
+    }
+
+    /// 32 bits starting `from` bits into `data`, reading zeros past its end.
+    fn bits32(data: &[u8], from: usize) -> u32 {
+        let mut v: u64 = 0;
+        for i in (from >> 3)..=((from + 32) >> 3) {
+            v = (v << 8) | u64::from(data.get(i).copied().unwrap_or(0));
+        }
+        ((v >> (8 - ((from + 32) & 7))) & 0xffff_ffff) as u32
+    }
+
+    fn decompress(&mut self, data: &[u8], depth: u32) -> Result<Vec<u8>, String> {
+        if depth > 32 {
+            return Err("HUFF/CDIC phrases nested too deeply".into());
+        }
+        let mut out = Vec::with_capacity(data.len() * 3);
+        let bit_len = data.len() * 8;
+        let mut i = 0;
+        while i < bit_len {
+            let bits = Self::bits32(data, i);
+            let (found, mut code_len, mut value) = self.table1[(bits >> 24) as usize];
+            if !found {
+                while code_len < 32
+                    && ((u64::from(bits) >> (32 - code_len)) as u32)
+                        < self.table2[code_len as usize].0
+                {
+                    code_len += 1;
+                }
+                value = self.table2[code_len as usize].1;
+            }
+            if code_len == 0 || code_len > 32 {
+                return Err("bad HUFF code".into());
+            }
+            i += code_len as usize;
+            if i > bit_len {
+                break;
+            }
+            let code = value.wrapping_sub((u64::from(bits) >> (32 - code_len)) as u32) as usize;
+            let (phrase, plain) = self
+                .dictionary
+                .get(code)
+                .cloned()
+                .ok_or("HUFF code outside the dictionary")?;
+            if plain {
+                out.extend_from_slice(&phrase);
+            } else {
+                let phrase = self.decompress(&phrase, depth + 1)?;
+                out.extend_from_slice(&phrase);
+                self.dictionary[code] = (phrase, true);
+            }
+        }
+        Ok(out)
+    }
+}
+
 // ---- kindle: URIs -----------------------------------------------------------------------------
 
 static RESOURCE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -351,7 +468,15 @@ pub(crate) fn read(input: Kf8Input) -> Result<Kf8Content, String> {
         return Err("KF8 book has no skeleton/fragment index".into());
     }
 
-    // Decompress all text records.
+    // Decompress all text records. Amazon's own tools compress with HUFF/CDIC; calibre and most
+    // others with PalmDOC.
+    let mut huff = if compression == 17480 {
+        let first = be32(rec0, 112).ok_or("short header")? as usize;
+        let count = be32(rec0, 116).ok_or("short header")? as usize;
+        Some(HuffCdic::read(&recs, first, count)?)
+    } else {
+        None
+    };
     let mut text = Vec::new();
     for i in 1..=num_text {
         let rec = recs.rel(i).ok_or("text record missing")?;
@@ -364,7 +489,11 @@ pub(crate) fn read(input: Kf8Input) -> Result<Kf8Content, String> {
         match compression {
             1 => text.extend_from_slice(payload),
             2 => text.extend_from_slice(&crate::mobi::decompress_palmdoc(payload)),
-            _ => return Err("unsupported KF8 compression (HUFF/CDIC)".into()),
+            17480 => match huff.as_mut() {
+                Some(h) => text.extend_from_slice(&h.decompress(payload, 0)?),
+                None => return Err("HUFF/CDIC tables missing".into()),
+            },
+            _ => return Err("unknown KF8 compression".into()),
         }
     }
 
@@ -479,6 +608,19 @@ pub(crate) fn read(input: Kf8Input) -> Result<Kf8Content, String> {
     };
 
     let cover_href = input.cover_offset.and_then(|off| reader.resource(off + 1));
+
+    // Amazon's books keep the cover out of the pages (a Kindle shows it on its own), so a reader
+    // that shows only the pages never shows it. As calibre's viewer does, a book whose cover no
+    // page shows gets a cover page first.
+    if let Some(cover) = &cover_href {
+        let file = cover.rsplit('/').next().unwrap_or(cover);
+        if !sections.iter().any(|(_, html, _)| html.contains(file)) {
+            sections.insert(
+                0,
+                (format!("{TEXT_DIR}/cover.xhtml"), cover_page(cover), true),
+            );
+        }
+    }
 
     Ok(Kf8Content {
         sections,
@@ -714,6 +856,20 @@ impl Reader<'_> {
     }
 }
 
+/// A page that shows only the cover, fitted to the page.
+fn cover_page(cover: &str) -> String {
+    let src = format!("../{}", cover.strip_prefix("OEBPS/").unwrap_or(cover));
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+         <html xmlns=\"http://www.w3.org/1999/xhtml\">\n\
+         <head><title>Cover</title>\n\
+         <style>html, body {{ margin: 0; padding: 0; height: 100%; text-align: center; }} \
+         img {{ max-width: 100%; max-height: 100vh; height: auto; object-fit: contain; }}</style></head>\n\
+         <body><img src=\"{src}\" alt=\"Cover\"/></body>\n\
+         </html>\n"
+    )
+}
+
 /// Drop Kindle's `aid` attributes and dead `srcset`s. An `aid` that a link targets becomes the
 /// element's id (or, if it already has one, is recorded as an alias for it).
 fn clean_tags(
@@ -927,6 +1083,13 @@ mod tests {
         let out = clean_tags(r#"<section id="ch1" aid="7">"#, &promote, &mut map);
         assert_eq!(out, r#"<section id="ch1">"#);
         assert_eq!(map.get("7").map(String::as_str), Some("ch1"));
+    }
+
+    #[test]
+    fn the_cover_page_points_at_the_cover() {
+        let page = cover_page("OEBPS/images/img_0006.jpg");
+        assert!(page.contains(r#"<img src="../images/img_0006.jpg" alt="Cover"/>"#));
+        assert!(roxmltree::Document::parse(&page).is_ok());
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod columns;
 mod epub_meta;
 mod add;
 mod export;
+mod book_cache;
 
 use std::sync::Mutex;
 use tauri::State;
@@ -341,10 +342,10 @@ async fn save_metadata_batch(
 #[tauri::command]
 async fn open_book(app: tauri::AppHandle, book_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     let library = get_path(&state)?;
-    let path = with_conn(&state, |conn| library::epub_path(conn, &library, book_id).map_err(|e| e.to_string()))?
-        .ok_or("This book has no EPUB")?;
+    let path = with_conn(&state, |conn| library::readable_path(conn, &library, book_id).map_err(|e| e.to_string()))?
+        .ok_or("This book has no EPUB or AZW3")?;
     if !path.is_file() {
-        return Err("The EPUB file is missing from the library folder".to_string());
+        return Err("The book's file is missing from the library folder".to_string());
     }
     let uuid = with_conn(&state, |conn| library::book_uuid(conn, book_id).map_err(|e| e.to_string()))?;
     reader::open_window(&app, path, uuid)
@@ -385,7 +386,7 @@ fn reader_library(app: &tauri::AppHandle, state: &State<AppState>) -> Result<(St
 #[tauri::command(async)]
 fn reader_library_books(app: tauri::AppHandle, state: State<AppState>) -> Result<Vec<library::PickerBook>, String> {
     let (_, conn) = reader_library(&app, &state)?;
-    library::epub_books(&conn).map_err(|e| e.to_string())
+    library::readable_books(&conn).map_err(|e| e.to_string())
 }
 
 /// Swaps the book in this reader window for a library book (by id) or any file on disk.
@@ -400,9 +401,9 @@ fn reader_replace(
     let (path, uuid) = match (book_id, path) {
         (Some(id), _) => {
             let (library, conn) = reader_library(&app, &state)?;
-            let path = library::epub_path(&conn, &library, id)
+            let path = library::readable_path(&conn, &library, id)
                 .map_err(|e| e.to_string())?
-                .ok_or("This book has no EPUB")?;
+                .ok_or("This book has no EPUB or AZW3")?;
             let uuid = library::book_uuid(&conn, id).map_err(|e| e.to_string())?;
             (path, uuid)
         }
@@ -448,7 +449,7 @@ fn book_from_args(args: impl IntoIterator<Item = String>, cwd: &std::path::Path)
             let p = std::path::PathBuf::from(a);
             if p.is_absolute() { p } else { cwd.join(p) }
         })
-        .find(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub")))
+        .find(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub") || e.eq_ignore_ascii_case("azw3")))
 }
 
 fn open_handed_book(app: &tauri::AppHandle, path: std::path::PathBuf) {
@@ -598,6 +599,7 @@ fn main() {
             backed_up: Mutex::new(false),
         })
         .setup(|app| {
+            book_cache::prune_later(app.handle());
             let cwd = std::env::current_dir().unwrap_or_default();
             let args = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
             match book_from_args(args, &cwd) {

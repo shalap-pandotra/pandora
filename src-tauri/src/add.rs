@@ -194,6 +194,149 @@ pub fn read_epub(path: &Path) -> Result<Found, String> {
     Ok(f)
 }
 
+// ---- AZW3 ------------------------------------------------------------------------------------
+
+pub fn read_azw3(path: &Path) -> Result<Found, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not open the file: {}", e))?;
+    ebook_rs::mobi::MobiBook::kf8_to_epub(&bytes).map_err(|e| match e {
+        ebook_rs::EbookError::DrmProtected(_) => "Book is DRM protected.".to_string(),
+        other => format!("This AZW3 book cannot be read ({})", other.message()),
+    })?;
+    let mut f = azw3_metadata(&bytes).ok_or("This is not a valid AZW3 file")?;
+    if f.title.trim().is_empty() {
+        f.title = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    }
+    if f.title.trim().is_empty() {
+        f.title = "Unknown".to_string();
+    }
+    Ok(f)
+}
+
+fn be32_at(b: &[u8], o: usize) -> Option<u32> {
+    b.get(o..o.checked_add(4)?).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+/// Record `i` of a Palm database (the container MOBI and AZW3 files use).
+fn pdb_record(b: &[u8], i: usize) -> Option<&[u8]> {
+    let n = u16::from_be_bytes([*b.get(76)?, *b.get(77)?]) as usize;
+    if i >= n {
+        return None;
+    }
+    let start = be32_at(b, 78 + 8 * i)? as usize;
+    let end = if i + 1 < n { be32_at(b, 78 + 8 * (i + 1))? as usize } else { b.len() };
+    b.get(start..end)
+}
+
+/// Windows-1252, which older Kindle books use. Only 0x80 to 0x9F differ from Latin-1.
+fn decode_1252(b: &[u8]) -> String {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
+        '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    ];
+    b.iter()
+        .map(|&c| if (0x80..0xa0).contains(&c) { HIGH[(c - 0x80) as usize] } else { c as char })
+        .collect()
+}
+
+/// Amazon's books give authors as "Last, First"; the library wants "First Last". "King, Jr."
+/// style names, and anything with more than one comma, are left as they are.
+fn kindle_author(raw: &str) -> String {
+    let raw = raw.trim();
+    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+    let suffix = |s: &str| matches!(s.trim_end_matches('.').to_lowercase().as_str(), "jr" | "sr" | "ii" | "iii" | "iv" | "phd" | "md");
+    if parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty() && !suffix(parts[1]) {
+        format!("{} {}", parts[1], parts[0])
+    } else {
+        raw.to_string()
+    }
+}
+
+fn azw3_metadata(bytes: &[u8]) -> Option<Found> {
+    let rec0 = pdb_record(bytes, 0)?;
+    if rec0.get(16..20) != Some(b"MOBI") {
+        return None;
+    }
+    let utf8 = be32_at(rec0, 28)? != 1252;
+    let text = |b: &[u8]| -> String {
+        let s = if utf8 { String::from_utf8_lossy(b).into_owned() } else { decode_1252(b) };
+        s.trim_matches(char::from(0)).trim().to_string()
+    };
+    let mut f = Found::default();
+    let name_at = be32_at(rec0, 84)? as usize;
+    let name_len = be32_at(rec0, 88)? as usize;
+    let full_name = rec0.get(name_at..name_at.saturating_add(name_len)).map(text).unwrap_or_default();
+
+    let mut title = None;
+    let mut cover_offset = None;
+    let header_len = be32_at(rec0, 20)? as usize;
+    let exth_at = 16 + header_len;
+    if be32_at(rec0, 128).is_some_and(|flags| flags & 0x40 != 0) && rec0.get(exth_at..exth_at + 4) == Some(b"EXTH") {
+        let count = be32_at(rec0, exth_at + 8)? as usize;
+        let mut pos = exth_at + 12;
+        for _ in 0..count.min(4096) {
+            let (Some(kind), Some(len)) = (be32_at(rec0, pos), be32_at(rec0, pos + 4)) else { break };
+            let len = len as usize;
+            let Some(value) = rec0.get(pos + 8..pos + len.max(8)) else { break };
+            match kind {
+                100 => {
+                    for name in text(value).split('&') {
+                        let name = kindle_author(name);
+                        if !name.is_empty() && !f.authors.contains(&name) {
+                            f.authors.push(name);
+                        }
+                    }
+                }
+                101 if f.publisher.is_none() => f.publisher = Some(text(value)).filter(|s| !s.is_empty()),
+                103 if f.comments.is_none() => f.comments = Some(text(value)).filter(|s| !s.is_empty()),
+                104 => {
+                    let digits: String = text(value).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+                    if let Some(id) = identifier(None, &digits) {
+                        if !f.identifiers.iter().any(|(k, _)| *k == id.0) {
+                            f.identifiers.push(id);
+                        }
+                    }
+                }
+                105 => {
+                    for t in text(value).split(';') {
+                        let t = t.trim().to_string();
+                        if !t.is_empty() && t.chars().count() <= 200 && !f.tags.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+                            f.tags.push(t);
+                        }
+                    }
+                }
+                106 if f.published.is_none() => f.published = stored_date(&text(value)),
+                113 => {
+                    // calibre writes its own book uuid here when there is no ASIN, so only a real
+                    // ten-character ASIN counts.
+                    let asin = text(value);
+                    let real = asin.len() == 10 && asin.chars().all(|c| c.is_ascii_alphanumeric());
+                    if real && !f.identifiers.iter().any(|(k, _)| k == "mobi-asin") {
+                        f.identifiers.push(("mobi-asin".to_string(), asin));
+                    }
+                }
+                201 if value.len() >= 4 => cover_offset = be32_at(value, 0),
+                503 => title = Some(text(value)).filter(|s| !s.is_empty()),
+                524 => {
+                    if let Some(code) = language_code(&text(value)) {
+                        if !f.languages.contains(&code) {
+                            f.languages.push(code);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pos += len.max(8);
+        }
+    }
+    f.title = title.unwrap_or(full_name);
+
+    // The cover is an image record, counted from the first one.
+    if let (Some(off), Some(first)) = (cover_offset.filter(|o| *o != u32::MAX), be32_at(rec0, 108)) {
+        f.cover = pdb_record(bytes, first as usize + off as usize).map(<[u8]>::to_vec);
+    }
+    Some(f)
+}
+
 fn author_key(names: &[String]) -> Vec<String> {
     let mut v: Vec<String> = names
         .iter()
@@ -280,7 +423,9 @@ impl Written {
 }
 
 fn add_one(conn: &mut Connection, library_path: &str, src: &Path, notes: &mut Vec<String>) -> Result<AddedItem, String> {
-    let found = read_epub(src)?;
+    let azw3 = crate::book_cache::is_azw3(src);
+    let found = if azw3 { read_azw3(src)? } else { read_epub(src)? };
+    let (format, ext) = if azw3 { ("AZW3", "azw3") } else { ("EPUB", "epub") };
     if let Some(id) = duplicate_of(conn, &found.title, &found.authors).map_err(|e| e.to_string())? {
         return Err(format!("Already in the library (book {})", id));
     }
@@ -352,7 +497,7 @@ fn add_one(conn: &mut Connection, library_path: &str, src: &Path, notes: &mut Ve
         std::fs::create_dir_all(&folder).map_err(|e| format!("Could not create the book's folder: {}", e))?;
         written.dirs.push(folder.clone());
 
-        let book_file = folder.join(format!("{}.epub", base));
+        let book_file = folder.join(format!("{}.{}", base, ext));
         std::fs::copy(src, &book_file).map_err(|e| format!("Could not copy the book: {}", e))?;
         written.files.push(book_file);
 
@@ -368,7 +513,7 @@ fn add_one(conn: &mut Connection, library_path: &str, src: &Path, notes: &mut Ve
                 Err(e) => notes.push(format!("added without a cover: {}", e)),
             }
         } else {
-            notes.push("added without a cover: the EPUB has no readable cover image".to_string());
+            notes.push("added without a cover: the book has no readable cover image".to_string());
         }
 
         tx.execute(
@@ -377,8 +522,8 @@ fn add_one(conn: &mut Connection, library_path: &str, src: &Path, notes: &mut Ve
         )
         .map_err(|e| e.to_string())?;
         tx.execute(
-            "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, 'EPUB', ?2, ?3)",
-            rusqlite::params![id, size, base],
+            "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, ?4, ?2, ?3)",
+            rusqlite::params![id, size, base, format],
         )
         .map_err(|e| e.to_string())?;
 
@@ -413,8 +558,9 @@ pub fn run(
     for (i, f) in files.iter().enumerate() {
         let path = Path::new(f);
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone());
-        if !name.to_lowercase().ends_with(".epub") {
-            report.skipped.push(SkipItem { file: name, reason: "Only EPUB files can be added".to_string() });
+        let lower = name.to_lowercase();
+        if !(lower.ends_with(".epub") || lower.ends_with(".azw3")) {
+            report.skipped.push(SkipItem { file: name, reason: "Only EPUB and AZW3 files can be added".to_string() });
         } else {
             let mut notes: Vec<String> = vec![];
             match add_one(conn, library_path, path, &mut notes) {
@@ -467,5 +613,89 @@ mod tests {
     fn author_lists_compare_without_order_or_case() {
         assert_eq!(author_key(&["B".to_string(), "a".to_string()]), author_key(&["A".to_string(), "b".to_string()]));
         assert_eq!(author_key(&[]), vec!["unknown".to_string()]);
+    }
+
+    fn fake_azw3(exth: &[(u32, &[u8])]) -> Vec<u8> {
+        let mut entries = Vec::new();
+        for (kind, value) in exth {
+            entries.extend(kind.to_be_bytes());
+            entries.extend(((value.len() + 8) as u32).to_be_bytes());
+            entries.extend(*value);
+        }
+        let mut rec0 = vec![0u8; 16 + 232];
+        rec0[16..20].copy_from_slice(b"MOBI");
+        rec0[20..24].copy_from_slice(&232u32.to_be_bytes());
+        rec0[28..32].copy_from_slice(&65001u32.to_be_bytes());
+        rec0[108..112].copy_from_slice(&2u32.to_be_bytes());
+        rec0[128..132].copy_from_slice(&0x40u32.to_be_bytes());
+        rec0.extend(b"EXTH");
+        rec0.extend(((12 + entries.len()) as u32).to_be_bytes());
+        rec0.extend((exth.len() as u32).to_be_bytes());
+        rec0.extend(entries);
+        let name_at = rec0.len();
+        rec0.extend(b"Fallback name");
+        rec0[84..88].copy_from_slice(&(name_at as u32).to_be_bytes());
+        rec0[88..92].copy_from_slice(&13u32.to_be_bytes());
+        let records = [rec0, b"text".to_vec(), b"\xff\xd8\xff\xe0picture".to_vec()];
+        let mut out = vec![0u8; 78 + 8 * records.len()];
+        out[76..78].copy_from_slice(&(records.len() as u16).to_be_bytes());
+        let mut at = out.len();
+        for (i, r) in records.iter().enumerate() {
+            out[78 + 8 * i..82 + 8 * i].copy_from_slice(&(at as u32).to_be_bytes());
+            at += r.len();
+        }
+        for r in records {
+            out.extend(r);
+        }
+        out
+    }
+
+    #[test]
+    fn kindle_metadata_is_read() {
+        let bytes = fake_azw3(&[
+            (503, b"Chapterhouse: Dune"),
+            (100, b"Herbert, Frank & Doe, Jane"),
+            (101, b"Ace"),
+            (106, b"1987-07-01"),
+            (113, b"B001O1O6IQ"),
+            (105, b"Science fiction; Dune"),
+            (524, b"en"),
+            (201, &0u32.to_be_bytes()),
+        ]);
+        let f = azw3_metadata(&bytes).unwrap();
+        assert_eq!(f.title, "Chapterhouse: Dune");
+        assert_eq!(f.authors, vec!["Frank Herbert".to_string(), "Jane Doe".to_string()]);
+        assert_eq!(f.publisher.as_deref(), Some("Ace"));
+        assert_eq!(f.published.as_deref(), Some("1987-07-01 00:00:00+00:00"));
+        assert_eq!(f.identifiers, vec![("mobi-asin".to_string(), "B001O1O6IQ".to_string())]);
+        assert_eq!(f.tags, vec!["Science fiction".to_string(), "Dune".to_string()]);
+        assert_eq!(f.languages, vec!["eng".to_string()]);
+        assert_eq!(f.cover.as_deref(), Some(&b"\xff\xd8\xff\xe0picture"[..]));
+    }
+
+    #[test]
+    fn a_calibre_uuid_is_not_an_asin_and_the_name_is_the_fallback_title() {
+        let f = azw3_metadata(&fake_azw3(&[(113, b"afc45438-5672-4ccb-a86d-e623f7e70a99")])).unwrap();
+        assert!(f.identifiers.is_empty());
+        assert_eq!(f.title, "Fallback name");
+        assert!(f.cover.is_none());
+    }
+
+    #[test]
+    fn not_a_kindle_file() {
+        assert!(azw3_metadata(b"PK\x03\x04 a zip file, not a palm database").is_none());
+    }
+
+    #[test]
+    fn kindle_authors_are_turned_around() {
+        assert_eq!(kindle_author("Herbert, Frank"), "Frank Herbert");
+        assert_eq!(kindle_author("Frank Herbert"), "Frank Herbert");
+        assert_eq!(kindle_author("Martin Luther King, Jr."), "Martin Luther King, Jr.");
+        assert_eq!(kindle_author("a, b, c"), "a, b, c");
+    }
+
+    #[test]
+    fn windows_1252_quotes_come_out_right() {
+        assert_eq!(decode_1252(b"\x93Hi\x94 \x96 caf\xe9"), "\u{201c}Hi\u{201d} \u{2013} café");
     }
 }

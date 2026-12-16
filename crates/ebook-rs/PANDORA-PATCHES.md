@@ -29,3 +29,11 @@ guessing at headings, which left content outside `<body>`, lost all stylesheets 
   crates.io manifest's profiles were removed. `src/` is complete.
 - Pandora depends on it with `default-features = false`, so the server, MCP, OPDS, parallel and
   mmap features are not built.
+
+## HUFF/CDIC decompression (Dec 2026)
+
+- `src/kf8.rs`: `HuffCdic`, the Huffman decoder Amazon's own tools (kindlegen, Kindle Previewer)
+  use for book text. Upstream had none, so Amazon-made AZW3 books failed. Ported from foliate-js
+  `huffcdic` (MIT).
+- `src/kf8.rs`: a book whose cover image no page shows (Amazon's books, and calibre's AZW3
+  output) gets a generated cover page first, as calibre's viewer does.

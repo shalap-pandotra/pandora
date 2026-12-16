@@ -1,11 +1,7 @@
 import DOMPurify from 'dompurify';
 
-// What a link in a book points at, and what to show when the pointer rests on it. The footnote
-// detection follows foliate's own rules: a link marked as a note reference, or one that looks like
-// a superscript marker, is a footnote. Any other link inside the book gets a light peek.
-
 const OPS = 'http://www.idpf.org/2007/ops';
-const types = (el) => new Set(el?.getAttributeNS?.(OPS, 'type')?.split(/\s+/));
+const types = (el) => new Set(`${el?.getAttributeNS?.(OPS, 'type') ?? ''} ${el?.getAttribute?.('type') ?? ''}`.trim().split(/\s+/));
 const roles = (el) => new Set(el?.getAttribute?.('role')?.split(/\s+/));
 
 const isSuper = (el) => {
@@ -59,7 +55,7 @@ function chapterDoc(book, index) {
   if (!found) {
     found = Promise.resolve(book.sections[index].createDocument());
     docs.set(index, found);
-    if (docs.size > 6) docs.delete(/** @type {number} */ (docs.keys().next().value));
+    if (docs.size > 6) docs.delete(/** @type {number} */(docs.keys().next().value));
   }
   return found;
 }

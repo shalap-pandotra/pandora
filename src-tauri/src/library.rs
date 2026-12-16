@@ -359,14 +359,14 @@ pub struct PickerBook {
 }
 
 
-pub fn epub_books(conn: &Connection) -> rusqlite::Result<Vec<PickerBook>> {
+pub fn readable_books(conn: &Connection) -> rusqlite::Result<Vec<PickerBook>> {
     let mut stmt = conn.prepare(
         "SELECT b.id, b.title,
             (SELECT group_concat(replace(a.name, '|', ','), ' & ')
              FROM authors a JOIN books_authors_link bal ON bal.author = a.id
              WHERE bal.book = b.id) AS authors
          FROM books b
-         WHERE EXISTS (SELECT 1 FROM data d WHERE d.book = b.id AND upper(d.format) = 'EPUB')
+         WHERE EXISTS (SELECT 1 FROM data d WHERE d.book = b.id AND upper(d.format) IN ('EPUB', 'AZW3'))
          ORDER BY b.sort",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -388,6 +388,23 @@ pub fn epub_path(conn: &Connection, library_path: &str, book_id: i64) -> rusqlit
             let folder: String = row.get(0)?;
             let name: String = row.get(1)?;
             Ok(PathBuf::from(library_path).join(folder).join(format!("{}.epub", name)))
+        },
+    )
+    .optional()
+}
+
+pub fn readable_path(conn: &Connection, library_path: &str, book_id: i64) -> rusqlite::Result<Option<PathBuf>> {
+    conn.query_row(
+        "SELECT b.path, d.name, lower(d.format) FROM books b JOIN data d ON d.book = b.id
+         WHERE b.id = ?1 AND upper(d.format) IN ('EPUB', 'AZW3')
+         ORDER BY upper(d.format) = 'EPUB' DESC
+         LIMIT 1",
+        [book_id],
+        |row| {
+            let folder: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let ext: String = row.get(2)?;
+            Ok(PathBuf::from(library_path).join(folder).join(format!("{name}.{ext}")))
         },
     )
     .optional()
