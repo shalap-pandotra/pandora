@@ -43,7 +43,7 @@ let tocBusy = false;
 let fullscreen = $state(false);
 /** Height of the cover over a part-shown line at the bottom of the screen (see coverCutLine). */
 let cutoff = $state(0);
-let settings = $state({ font_step: 0, line_step: 0, padding: { top: 32, right: 48, bottom: 32, left: 48 }, two_columns: false });
+let settings = $state({ font_step: 0, line_step: 0, padding: { top: 32, right: 48, bottom: 32, left: 48 }, two_columns: false, theme: 'sepia-light' });
 let area = $state({ width: 0, height: 0 });
 let readingEl = $state();
 /** @type {any} */
@@ -612,6 +612,47 @@ function setLayout(/** @type {boolean} */ two_columns) {
   if (two_columns !== settings.two_columns) saveSettings({ ...settings, two_columns });
 }
 
+// ---- Theme
+
+const THEMES = /** @type {const} */ ({
+  'light': { page: '#FFFFFF', text: '#1C1B18', link: null },
+  'sepia-light': { page: '#F6F3E9', text: '#38322A', link: null },
+  'sepia-dark': { page: '#39322B', text: '#F6F3E9', link: '#E8C9A0' },
+  'dark': { page: '#1C1B18', text: '#ECEAE4', link: '#8FB8DE' },
+});
+const theme = () => THEMES[/** @type {keyof typeof THEMES} */ (settings.theme)] ?? THEMES['sepia-light'];
+
+/** The styles foliate adds to every page of the book. */
+function bookStyles() {
+  const t = theme();
+  let css = `::selection { background: #F7C7CE !important; color: #1C1B18 !important; } `
+    + `:where(html) { line-height: var(--pandora-normal, normal); } `
+    + `html, body { background: ${t.page} !important; color: ${t.text} !important; }`;
+  // On a dark page, colours the book sets for itself (black text, white boxes) would be unreadable,
+  // so they give way to the theme's. Links keep a colour of their own.
+  if (t.link) {
+    css += ` body *:not(a, a *) { color: inherit !important; background-color: transparent !important; }`
+      + ` a, a * { color: ${t.link} !important; background-color: transparent !important; }`;
+  }
+  return css;
+}
+
+$effect(() => {
+  document.documentElement.style.background = theme().page;
+});
+
+let appliedTheme = '';
+$effect(() => {
+  const name = settings.theme;
+  if (!view || name === appliedTheme) return;
+  appliedTheme = name;
+  view.renderer.setStyles?.(bookStyles());
+});
+
+function setTheme(/** @type {string} */ name) {
+  if (name !== settings.theme) saveSettings({ ...settings, theme: name });
+}
+
 // Pictures are sized to the screen, so they follow it when the window or the padding changes.
 $effect(() => {
   void [area.width, area.height, inset.top, inset.right, inset.bottom, inset.left];
@@ -1166,10 +1207,20 @@ function stepScreen(/** @type {number} */ dir) {
 
 // ---- Keys
 
+let maximizedBeforeFullscreen = false;
+
 async function toggleFullscreen() {
   const next = !fullscreen;
   try {
+    if (next) {
+      maximizedBeforeFullscreen = await appWindow.isMaximized();
+      if (maximizedBeforeFullscreen) await appWindow.unmaximize();
+    }
     await appWindow.setFullscreen(next);
+    if (!next && maximizedBeforeFullscreen) {
+      maximizedBeforeFullscreen = false;
+      await appWindow.maximize();
+    }
     fullscreen = next;
   } catch (e) {
     console.error('Could not change full screen:', e);
@@ -1634,6 +1685,7 @@ async function showBook() {
   ]);
   appliedStep = settings.font_step;
   appliedLine = settings.line_step;
+  appliedTheme = settings.theme;
 
   exits.clear();
   trails.clear();
@@ -1682,7 +1734,7 @@ async function showBook() {
   });
   readingEl.append(view);
   await view.open(book);
-  view.renderer.setStyles?.('::selection { background: #F7C7CE !important; } :where(html) { line-height: var(--pandora-normal, normal); } html, body { background: #F6F3E9 !important; color: #38322A !important; }');
+  view.renderer.setStyles?.(bookStyles());
   shownTwoUp = wantTwo();
   applyLayout();
   try {
@@ -1745,7 +1797,7 @@ onMount(() => {
 });
 </script>
 
-<div class="frame">
+<div class="frame" data-theme={settings.theme} style:--reader-page={theme().page} style:--reader-text={theme().text}>
   {#if !fullscreen}<TopBar {title} />{/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
@@ -1770,7 +1822,7 @@ onMount(() => {
       <ReaderToc toc={tocItems} current={tocCurrent} currentPath={tocPath} source={tocSource} onPick={pickToc} onClose={closeToc} />
     {/if}
     {#if panelOpen}
-      <ReaderSettings padding={settings.padding} twoColumns={settings.two_columns} lineStep={settings.line_step} lineMin={LINE_STEP_MIN} lineMax={LINE_STEP_MAX} onLineStep={stepSpacing} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} onClose={togglePanel} />
+      <ReaderSettings padding={settings.padding} twoColumns={settings.two_columns} lineStep={settings.line_step} lineMin={LINE_STEP_MIN} lineMax={LINE_STEP_MAX} theme={settings.theme} onTheme={setTheme} onLineStep={stepSpacing} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} onClose={togglePanel} />
     {/if}
     {#if cutoff > 0}
       <div class="cutoff" style:left="{inset.left}px" style:right="{inset.right}px" style:bottom="{inset.bottom}px" style:height="{cutoff}px"></div>
@@ -1803,21 +1855,32 @@ onMount(() => {
 <style>
 .frame {
   width: 100vw; height: 100vh; box-sizing: border-box;
-  background: #F6F3E9;
+  background: var(--reader-page);
   display: flex; flex-direction: column; overflow: hidden;
 }
 .reading {
   position: relative;
   flex: 1; min-height: 0;
-  box-sizing: border-box;
-  background: #F6F3E9;
+    box-sizing: border-box;
+  background: var(--reader-page);
   border-top: 1px solid var(--zen-border);
   outline: none;
 }
+.frame[data-theme='sepia-light'] .reading {
+  --zen-panel: #FBF9F2; --zen-border: #E2DCCB; --zen-pill-bg: #EEE9DB; --zen-count: #ABA290;
+  --zen-ink: #38322A; --zen-text-secondary: #4A4339; --zen-text-muted: #7A7262; --zen-text-faint: #958D7D;
+}
+.frame[data-theme='sepia-dark'] .reading {
+  --zen-panel: #443C34; --zen-border: #5A5046; --zen-pill-bg: #4F463D; --zen-count: #7D7468;
+  --zen-ink: #F6F3E9; --zen-text-secondary: #E3DED2; --zen-text-muted: #BDB5A6; --zen-text-faint: #A0978A;
+}
+.frame[data-theme='dark'] .reading {
+  --zen-panel: #262521; --zen-border: #3A3833; --zen-pill-bg: #33312C; --zen-count: #6B675E;
+  --zen-ink: #ECEAE4; --zen-text-secondary: #D4D1C9; --zen-text-muted: #A39F95; --zen-text-faint: #8A867C;
+}
+.frame[data-theme$='dark'] .reading :global(::selection) { color: #1C1B18; }
 .idle-cover { position: absolute; inset: 0; z-index: 3; cursor: none; }
 .reading.fullscreen { border-top: none; }
-/* Two columns: foliate leaves the same space at the outer edges as between its pages, so its
-area reaches past the edges by the difference (see applyLayout). */
 .reading.two :global(foliate-view) {
   width: auto;
   margin: 0 calc(-1 * var(--pull-right)) 0 calc(-1 * var(--pull-left));
@@ -1827,7 +1890,7 @@ area reaches past the edges by the difference (see applyLayout). */
 }
 .cutoff {
   position: absolute; z-index: 1;
-  background: #F6F3E9;
+  background: var(--reader-page);
   pointer-events: none;
 }
 .percent {

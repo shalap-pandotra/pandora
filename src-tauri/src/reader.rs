@@ -321,12 +321,20 @@ pub struct Settings {
     two_columns: bool,
     /// Line spacing in tenths above or below the book's own: 0 is as the book has it, 3 is 1.3 times.
     line_step: i32,
+    /// The page's colours: one of THEMES.
+    theme: String,
 }
+
+/// The reader's themes, the same four as calibre's viewer. The first is the default.
+const THEMES: [&str; 4] = ["sepia-light", "light", "sepia-dark", "dark"];
 
 impl Settings {
     fn clamped(mut self) -> Self {
         self.font_step = self.font_step.clamp(FONT_STEP_MIN, FONT_STEP_MAX);
         self.line_step = self.line_step.clamp(LINE_STEP_MIN, LINE_STEP_MAX);
+        if !THEMES.contains(&self.theme.as_str()) {
+            self.theme = THEMES[0].to_string();
+        }
         for side in [&mut self.padding.top, &mut self.padding.right, &mut self.padding.bottom, &mut self.padding.left] {
             *side = (*side).min(PADDING_MAX);
         }

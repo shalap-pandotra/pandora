@@ -5,7 +5,14 @@ import { cubicOut } from 'svelte/easing';
 
 const GLIDE = { duration: 70, easing: cubicOut };
 
-let { padding, twoColumns, lineStep = 0, lineMin = -2, lineMax = 10, onChange, onLayout, onLineStep, onClose } = $props();
+let { padding, twoColumns, lineStep = 0, lineMin = -2, lineMax = 10, theme = 'sepia-light', onChange, onLayout, onLineStep, onTheme, onClose } = $props();
+
+const THEMES = [
+  { key: 'light', label: 'Light' },
+  { key: 'sepia-light', label: 'Sepia light' },
+  { key: 'sepia-dark', label: 'Sepia dark' },
+  { key: 'dark', label: 'Dark' },
+];
 
 const SIDES = [
   { key: 'top', label: 'Top' },
@@ -82,6 +89,12 @@ onMount(() => inputs.top?.focus());
       <button class="zen-btn choice" role="radio" aria-checked={!twoColumns} class:on={!twoColumns} onclick={() => onLayout(false)}>One column</button>
       <button class="zen-btn choice" role="radio" aria-checked={twoColumns} class:on={twoColumns} onclick={() => onLayout(true)}>Two columns</button>
     </div>
+    <h2 class="second">Theme</h2>
+    <div class="choices" role="radiogroup" aria-label="Theme">
+      {#each THEMES as { key, label }}
+        <button class="zen-btn choice" role="radio" aria-checked={theme === key} class:on={theme === key} onclick={() => onTheme(key)}>{label}</button>
+      {/each}
+    </div>
     <h2 class="second">Line spacing</h2>
     <div class="spacing" role="group" aria-label="Line spacing">
       <button class="zen-btn step" aria-label="Tighter" disabled={lineStep <= lineMin} onclick={() => onLineStep(-1)}>−</button>
@@ -128,7 +141,7 @@ input {
 input:focus { outline: none; border-color: var(--zen-ink); }
 input.invalid { border-color: var(--zen-red); }
 h2.second { margin-top: 16px; }
-.choices { display: flex; gap: 8px; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choice {
   height: 30px; padding: 0 12px; border-radius: 2px;
   border: 1px solid var(--zen-border); background: var(--zen-panel);

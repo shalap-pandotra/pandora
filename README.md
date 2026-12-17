@@ -4,7 +4,7 @@
 
 <h1 align="center">Pandora</h1>
 
-A fast, quiet library browserand EPUB reader for your calibre library. Pandora opens the library you already have, reads and writes calibre's own `metadata.db`, and keeps the same folders and files, so calibre and Pandora can share one library.
+A fast, quiet library browser and ebook reader for your calibre library. Pandora opens the library you already have, reads and writes calibre's own `metadata.db`, and keeps the same folders and files, so calibre and Pandora can share one library.
 
 Windows 10 and 11 only, for now.
 
@@ -17,9 +17,10 @@ Windows 10 and 11 only, for now.
 ## What it does
 
 - **Browse** your library as a cover grid or as a sortable table. Pick, resize and reorder the table's columns, including your own custom columns.
-- **Read** EPUBs in a built-in reader.
+- **Read** EPUB and AZW3 (Kindle) books in a built-in reader, with four themes: light, sepia light, sepia dark and dark. 
+- **Open a book straight from File Explorer** without adding it to your library.
 - **Edit metadata**: title, authors, series, tags, publisher, languages, identifiers, rating, comments, dates, cover, and custom text columns.
-- **Add books** (EPUB only). Title, authors, tags, series, publisher, language, description and cover are read from the file, and duplicates are skipped.
+- **Add books** (EPUB and AZW3). Title, authors, tags, series, publisher, language, description and cover are read from the file, and duplicates are skipped.
 - **Export books** (EPUB only) to a folder in calibre's layout, with the cover and a `metadata.opf`.
 - **Restore** the database from the backups Pandora makes before it writes.
 
@@ -42,7 +43,9 @@ Close calibre while you use Pandora's editing, adding and restoring. Both progra
 
 ## Known limits
 
-- Only EPUB. Pandora reads, adds and exports EPUB books and nothing else. Other formats in a library are left alone.
+- Pandora reads and adds EPUB and AZW3 books, and exports EPUB only. Other formats in a library, including old-style MOBI, are left alone.
+- Books with DRM can't be opened or added.
+- Metadata edits are written into EPUB files, but not into AZW3 files. An AZW3 book's details change in the library only.
 - Pandora writes only to libraries with the database layout it has been tested on (layout 26, as used by calibre 8.16.2). On a library with a different layout it opens read-only: browsing, reading and exporting still work, and editing and adding are switched off.
 - Custom columns can be shown and sorted, but only text columns that hold many values (like a genre list) can be edited. Columns built from a template (composite columns) can't be shown.
 - Edits show up in calibre after calibre is restarted.
@@ -53,21 +56,34 @@ Close calibre while you use Pandora's editing, adding and restoring. Both progra
 
 ## Keyboard
 
+In the library:
+
 | Key | Does |
 |---|---|
-| Arrow keys, Page Up/Down, Home, End | Move through the books |
+| Arrow keys | Move through the books |
+| Page Up/Down, Home, End | Move through the books in the list view |
 | Enter | Open the selected book |
 | Space | Select or deselect the book in the list view |
-| Shift + arrows | Select a range |
-| Ctrl + A | Select all |
+| Shift + arrows | Select a range in the list view |
+| Ctrl + A | Select all in the list view |
 | Ctrl + O | Open a library |
 | E | Edit metadata |
 | V | Switch between grid and list |
 | / | Search |
-| F11 | Full screen |
-| Ctrl + plus / Ctrl + minus | Zoom |
 
-<!-- TODO: check the keys above and add T, C and Alt+S -->
+In the reader:
+
+| Key | Does |
+|---|---|
+| Right / Left, Page Down / Page Up | Next or previous page |
+| Down / Up | Scroll a line, in one column |
+| T | Table of contents |
+| C | Go back after following a link |
+| Ctrl + O | Open another book |
+| Alt + S or Ctrl + , | Settings |
+| Ctrl + plus / Ctrl + minus / Ctrl + 0 | Text size bigger, smaller, back to normal |
+| F11 | Full screen |
+| Esc | Close a popup |
 
 ## Tested with
 
