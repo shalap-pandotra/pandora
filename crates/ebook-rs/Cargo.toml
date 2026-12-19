@@ -141,6 +141,10 @@ optional = true
 [dependencies.regex]
 version = "1.13"
 
+[dependencies.dom_query]
+version = "0.27"
+default-features = false
+
 [dependencies.roxmltree]
 version = "0.21"
 

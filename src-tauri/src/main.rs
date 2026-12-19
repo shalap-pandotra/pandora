@@ -343,7 +343,7 @@ async fn save_metadata_batch(
 async fn open_book(app: tauri::AppHandle, book_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     let library = get_path(&state)?;
     let path = with_conn(&state, |conn| library::readable_path(conn, &library, book_id).map_err(|e| e.to_string()))?
-        .ok_or("This book has no EPUB or AZW3")?;
+        .ok_or("This book has no EPUB, AZW3 or MOBI")?;
     if !path.is_file() {
         return Err("The book's file is missing from the library folder".to_string());
     }
@@ -449,7 +449,7 @@ fn book_from_args(args: impl IntoIterator<Item = String>, cwd: &std::path::Path)
             let p = std::path::PathBuf::from(a);
             if p.is_absolute() { p } else { cwd.join(p) }
         })
-        .find(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub") || e.eq_ignore_ascii_case("azw3")))
+        .find(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub") || e.eq_ignore_ascii_case("azw3") || e.eq_ignore_ascii_case("mobi")))
 }
 
 fn open_handed_book(app: &tauri::AppHandle, path: std::path::PathBuf) {

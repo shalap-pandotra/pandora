@@ -277,11 +277,11 @@ pub fn author_sort_for(stored_name: &str) -> String {
     if tokens.len() < 2 {
         return author.to_string();
     }
-   
+
     if tokens.iter().any(|t| AUTHOR_COPY_WORDS.contains(&t.to_lowercase().as_str())) {
         return author.to_string();
     }
-  
+
     let is_prefix =
     |t: &str| AUTHOR_PREFIXES.contains(&t.trim_end_matches('.').to_lowercase().as_str());
     while !tokens.is_empty() && is_prefix(tokens[0]) {
@@ -290,7 +290,7 @@ pub fn author_sort_for(stored_name: &str) -> String {
     if tokens.is_empty() {
         return author.to_string();
     }
- 
+
     let is_suffix =
     |t: &str| AUTHOR_SUFFIXES.contains(&t.trim_end_matches('.').to_lowercase().as_str());
     let mut suffix: Vec<&str> = Vec::new();
@@ -366,7 +366,7 @@ pub fn readable_books(conn: &Connection) -> rusqlite::Result<Vec<PickerBook>> {
              FROM authors a JOIN books_authors_link bal ON bal.author = a.id
              WHERE bal.book = b.id) AS authors
          FROM books b
-         WHERE EXISTS (SELECT 1 FROM data d WHERE d.book = b.id AND upper(d.format) IN ('EPUB', 'AZW3'))
+         WHERE EXISTS (SELECT 1 FROM data d WHERE d.book = b.id AND upper(d.format) IN ('EPUB', 'AZW3', 'MOBI'))
          ORDER BY b.sort",
     )?;
     let rows = stmt.query_map([], |row| {
@@ -382,7 +382,7 @@ pub fn readable_books(conn: &Connection) -> rusqlite::Result<Vec<PickerBook>> {
 pub fn epub_path(conn: &Connection, library_path: &str, book_id: i64) -> rusqlite::Result<Option<PathBuf>> {
     conn.query_row(
         "SELECT b.path, d.name FROM books b JOIN data d ON d.book = b.id
-         WHERE b.id = ?1 AND upper(d.format) = 'EPUB'",
+            WHERE b.id = ?1 AND upper(d.format) = 'EPUB'",
         [book_id],
         |row| {
             let folder: String = row.get(0)?;
@@ -396,9 +396,9 @@ pub fn epub_path(conn: &Connection, library_path: &str, book_id: i64) -> rusqlit
 pub fn readable_path(conn: &Connection, library_path: &str, book_id: i64) -> rusqlite::Result<Option<PathBuf>> {
     conn.query_row(
         "SELECT b.path, d.name, lower(d.format) FROM books b JOIN data d ON d.book = b.id
-         WHERE b.id = ?1 AND upper(d.format) IN ('EPUB', 'AZW3')
-         ORDER BY upper(d.format) = 'EPUB' DESC
-         LIMIT 1",
+         WHERE b.id = ?1 AND upper(d.format) IN ('EPUB', 'AZW3', 'MOBI')
+         ORDER BY CASE upper(d.format) WHEN 'EPUB' THEN 0 WHEN 'AZW3' THEN 1 ELSE 2 END
+LIMIT 1",
         [book_id],
         |row| {
             let folder: String = row.get(0)?;
@@ -407,7 +407,7 @@ pub fn readable_path(conn: &Connection, library_path: &str, book_id: i64) -> rus
             Ok(PathBuf::from(library_path).join(folder).join(format!("{name}.{ext}")))
         },
     )
-    .optional()
+        .optional()
 }
 
 pub fn book_uuid(conn: &Connection, book_id: i64) -> rusqlite::Result<Option<String>> {
@@ -424,8 +424,8 @@ pub fn book_uuid_and_title(conn: &Connection, book_id: i64) -> rusqlite::Result<
     conn.query_row("SELECT uuid, title FROM books WHERE id = ?1", [book_id], |row| {
         Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
     })
-    .optional()
-    .map(|found| found.and_then(|(uuid, title)| uuid.filter(|u| !u.trim().is_empty()).map(|u| (u, title))))
+        .optional()
+        .map(|found| found.and_then(|(uuid, title)| uuid.filter(|u| !u.trim().is_empty()).map(|u| (u, title))))
 }
 
 pub fn open_library(library_path: &str) -> rusqlite::Result<Connection> {

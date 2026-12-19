@@ -19,6 +19,17 @@ pub const MAX_PALMDOC_OUTPUT: usize = 256 * 1024 * 1024;
 ///
 /// Output is truncated at [`MAX_PALMDOC_OUTPUT`] to bound memory: the compressed text region of
 /// a MOBI is attacker-controlled and this function is part of the public API.
+/// How strictly [`MobiBook`] reads a book. (Pandora)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// KF8 when it rebuilds, else the flat MOBI reading.
+    Loose,
+    /// KF8 only.
+    Kf8,
+    /// KF8, else MOBI6, never the flat reading.
+    Strict,
+}
+
 pub fn decompress_palmdoc(data: &[u8]) -> Vec<u8> {
     // Cap the pre-allocation too: `data.len() * 2` is itself an overflow risk for large inputs.
     let init_cap = data.len().saturating_mul(2).min(8 * 1024 * 1024);
@@ -81,14 +92,14 @@ pub struct MobiBook;
 impl MobiBook {
     /// Parse MOBI / AZW3 raw binary data into a `Book` struct.
     pub fn parse(bytes: &[u8]) -> Result<Book, EbookError> {
-        Self::parse_with(bytes, false)
+        Self::parse_with(bytes, Reading::Loose)
     }
 
     /// Parse a KF8 book (AZW3, or a joint MOBI with a KF8 part) with the KF8 reader only.
     /// Unlike [`Self::parse`], this never falls back to the flat MOBI reading: a book that is not
     /// KF8, or that the KF8 reader cannot rebuild, is an error. (Pandora)
     pub fn parse_kf8(bytes: &[u8]) -> Result<Book, EbookError> {
-        Self::parse_with(bytes, true)
+        Self::parse_with(bytes, Reading::Kf8)
     }
 
     /// A KF8 book rebuilt as an EPUB 3 file, via [`Self::parse_kf8`]. (Pandora)
@@ -96,7 +107,19 @@ impl MobiBook {
         Self::parse_kf8(bytes)?.export_epub3_bytes()
     }
 
-    fn parse_with(bytes: &[u8], kf8_only: bool) -> Result<Book, EbookError> {
+    /// Parse any MOBI-family book with Pandora's readers only: the KF8 part when there is one
+    /// (AZW3, joint MOBI), otherwise the old-style MOBI (MOBI6) text. Never falls back to the flat
+    /// reading: a book neither reader can rebuild is an error. (Pandora)
+    pub fn parse_strict(bytes: &[u8]) -> Result<Book, EbookError> {
+        Self::parse_with(bytes, Reading::Strict)
+    }
+
+    /// Any MOBI-family book rebuilt as an EPUB 3 file, via [`Self::parse_strict`]. (Pandora)
+    pub fn to_epub(bytes: &[u8]) -> Result<Vec<u8>, EbookError> {
+        Self::parse_strict(bytes)?.export_epub3_bytes()
+    }
+
+    fn parse_with(bytes: &[u8], reading: Reading) -> Result<Book, EbookError> {
         if bytes.len() < 78 {
             return Err(EbookError::InvalidFormat(
                 "File too small for MOBI/AZW3 PDB header".to_string(),
@@ -376,7 +399,22 @@ impl MobiBook {
                 cover_offset,
             })
         });
-        if kf8_only {
+        // Old-style MOBI (MOBI6): rebuilt from its own text, with `filepos` links and `recindex`
+        // images resolved. Only when asked for strictly; the loose reading keeps its flat path.
+        let kf8_result = match kf8_result {
+            None if reading == Reading::Strict => Some(
+                crate::kf8::read_mobi6(crate::kf8::Kf8Input {
+                    bytes,
+                    record_offsets: &record_offsets,
+                    start: 0,
+                    resource_start: first_image_index,
+                    cover_offset,
+                })
+                .map_err(|e| format!("old-style MOBI: {e}")),
+            ),
+            other => other,
+        };
+        if reading != Reading::Loose {
             match &kf8_result {
                 None => {
                     return Err(EbookError::InvalidFormat(
@@ -385,7 +423,7 @@ impl MobiBook {
                 }
                 Some(Err(e)) => {
                     return Err(EbookError::InvalidFormat(format!(
-                        "This KF8 book could not be rebuilt: {e}"
+                        "This book could not be rebuilt: {e}"
                     )));
                 }
                 Some(Ok(_)) => {}

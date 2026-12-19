@@ -1600,7 +1600,8 @@ async function replaceBook(/** @type {{ bookId?: number, path?: string }} */ cho
 }
 
 async function browseDisk() {
-  const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: 'Books', extensions: ['epub', 'azw3'] }] });
+
+  const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: 'Books', extensions: ['epub', 'azw3', 'mobi'] }] });
   if (typeof path === 'string') replaceBook({ path });
 }
 

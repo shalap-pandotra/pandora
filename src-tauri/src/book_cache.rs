@@ -1,10 +1,3 @@
-//! AZW3 books are read through a cache, the way calibre's viewer does it. The first time one is
-//! opened it is rebuilt as an EPUB in Pandora's cache folder (with the patched ebook-rs in
-//! `crates/ebook-rs`), and every later open reads that copy. The book itself is never changed and
-//! nothing is added to the library.
-//!
-//! A copy is made again when the book file changes (its size or modified time) or when Pandora's
-//! way of rebuilding changes (`VERSION`). Copies nobody has opened for 30 days are removed.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -19,8 +12,8 @@ const STALE_TEMP: Duration = Duration::from_secs(24 * 60 * 60);
 
 const MAX_BOOK: u64 = 512 * 1024 * 1024;
 
-pub fn is_azw3(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("azw3"))
+pub fn is_kindle(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("azw3") || e.eq_ignore_ascii_case("mobi"))
 }
 
 fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -28,10 +21,8 @@ fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("book-cache"))
 }
 
-/// The file the reader should open for `path`: the book itself for an EPUB, or its cached EPUB
-/// copy for an AZW3, made now if there is none.
 pub fn readable(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
-    if !is_azw3(path) {
+    if !is_kindle(path) {
         return Ok(path.to_path_buf());
     }
     readable_in(&cache_dir(app)?, path)
@@ -56,9 +47,9 @@ fn readable_in(dir: &Path, path: &Path) -> Result<PathBuf, String> {
         return Ok(copy);
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let epub = ebook_rs::mobi::MobiBook::kf8_to_epub(&bytes).map_err(|e| match e {
+    let epub = ebook_rs::mobi::MobiBook::to_epub(&bytes).map_err(|e| match e {
         ebook_rs::EbookError::DrmProtected(_) => "Book is DRM protected.".to_string(),
-        other => format!("That AZW3 book could not be opened ({})", other.message()),
+        other => format!("That book could not be opened ({})", other.message()),
     })?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // Written under another name first, so a copy that is there is always whole.
@@ -133,10 +124,10 @@ mod tests {
     }
 
     #[test]
-    fn only_azw3_goes_through_the_cache() {
-        assert!(is_azw3(Path::new("C:/books/a.AZW3")));
-        assert!(!is_azw3(Path::new("C:/books/a.epub")));
-        assert!(!is_azw3(Path::new("C:/books/a.mobi")));
+    fn only_kindle_books_go_through_the_cache() {
+        assert!(is_kindle(Path::new("C:/books/a.AZW3")));
+        assert!(is_kindle(Path::new("C:/books/a.mobi")));
+        assert!(!is_kindle(Path::new("C:/books/a.epub")));
     }
 
     #[test]

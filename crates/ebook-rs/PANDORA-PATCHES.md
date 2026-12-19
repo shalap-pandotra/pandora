@@ -37,3 +37,18 @@ guessing at headings, which left content outside `<body>`, lost all stylesheets 
   `huffcdic` (MIT).
 - `src/kf8.rs`: a book whose cover image no page shows (Amazon's books, and calibre's AZW3
   output) gets a generated cover page first, as calibre's viewer does.
+
+## Old-style MOBI (MOBI6) reading (Dec 2026)
+
+Upstream's MOBI6 reading cut the text into pages by guessing, left every `filepos` link and
+`recindex` picture unresolved and wrote invalid XHTML.
+
+- `src/kf8/mobi6.rs` (new): splits the text at `<mbp:pagebreak>`, puts an anchor at every byte
+  offset a link, the guide or the NCX points to, rewrites `filepos` links and `recindex` pictures,
+  parses each page as HTML (with `dom_query`, which Pandora already ships) and writes it out as
+  well-formed XHTML, and reads the NCX table of contents. Follows foliate-js's `MOBI6` class (MIT).
+- `src/kf8.rs`: text decompression and the generated cover page moved into helpers shared by
+  both readers.
+- `src/mobi.rs`: `MobiBook::parse_strict` and `MobiBook::to_epub` read any MOBI-family book
+  with these readers only (KF8 when there is a KF8 part, otherwise MOBI6), never the flat reading.
+- `Cargo.toml`: `dom_query` 0.27, without default features.

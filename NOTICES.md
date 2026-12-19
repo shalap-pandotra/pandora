@@ -36,7 +36,7 @@ SOFTWARE.
 
 ### ebook-rs
 
-AZW3 (Kindle) books are read with [ebook-rs](https://github.com/SV-stark/ebook-rs) by SV-Stark, licensed under the MIT licence. It is included in `crates/ebook-rs` in a modified form: its KF8 (AZW3) reader was rewritten for Pandora, porting the approach of foliate-js's `mobi.js` (MIT, above). The changes are listed in `crates/ebook-rs/PANDORA-PATCHES.md`. The original copyright notice and licence follow.
+AZW3 and MOBI (Kindle) books are read with [ebook-rs](https://github.com/SV-stark/ebook-rs) by SV-Stark, licensed under the MIT licence. It is included in `crates/ebook-rs` in a modified form: its KF8 (AZW3) and old-style MOBI readers were rewritten for Pandora, porting the approach of foliate-js's `mobi.js` (MIT, above).
 
 ```
 MIT License

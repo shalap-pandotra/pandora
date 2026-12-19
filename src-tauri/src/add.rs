@@ -198,9 +198,9 @@ pub fn read_epub(path: &Path) -> Result<Found, String> {
 
 pub fn read_azw3(path: &Path) -> Result<Found, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Could not open the file: {}", e))?;
-    ebook_rs::mobi::MobiBook::kf8_to_epub(&bytes).map_err(|e| match e {
+    ebook_rs::mobi::MobiBook::to_epub(&bytes).map_err(|e| match e {
         ebook_rs::EbookError::DrmProtected(_) => "Book is DRM protected.".to_string(),
-        other => format!("This AZW3 book cannot be read ({})", other.message()),
+        other => format!("This book cannot be read ({})", other.message()),
     })?;
     let mut f = azw3_metadata(&bytes).ok_or("This is not a valid AZW3 file")?;
     if f.title.trim().is_empty() {
@@ -423,9 +423,16 @@ impl Written {
 }
 
 fn add_one(conn: &mut Connection, library_path: &str, src: &Path, notes: &mut Vec<String>) -> Result<AddedItem, String> {
-    let azw3 = crate::book_cache::is_azw3(src);
-    let found = if azw3 { read_azw3(src)? } else { read_epub(src)? };
-    let (format, ext) = if azw3 { ("AZW3", "azw3") } else { ("EPUB", "epub") };
+    let kindle = crate::book_cache::is_kindle(src);
+    let found = if kindle { read_azw3(src)? } else { read_epub(src)? };
+    let mobi = src.extension().is_some_and(|e| e.eq_ignore_ascii_case("mobi"));
+    let (format, ext) = if mobi {
+        ("MOBI", "mobi")
+    } else if kindle {
+        ("AZW3", "azw3")
+    } else {
+        ("EPUB", "epub")
+    };
     if let Some(id) = duplicate_of(conn, &found.title, &found.authors).map_err(|e| e.to_string())? {
         return Err(format!("Already in the library (book {})", id));
     }
@@ -559,8 +566,8 @@ pub fn run(
         let path = Path::new(f);
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| f.clone());
         let lower = name.to_lowercase();
-        if !(lower.ends_with(".epub") || lower.ends_with(".azw3")) {
-            report.skipped.push(SkipItem { file: name, reason: "Only EPUB and AZW3 files can be added".to_string() });
+        if !(lower.ends_with(".epub") || lower.ends_with(".azw3") || lower.ends_with(".mobi")) {
+            report.skipped.push(SkipItem { file: name, reason: "Only EPUB, AZW3 and MOBI files can be added".to_string() });
         } else {
             let mut notes: Vec<String> = vec![];
             match add_one(conn, library_path, path, &mut notes) {

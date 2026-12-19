@@ -20,6 +20,9 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 /// Result of reading a KF8 book.
+mod mobi6;
+pub(crate) use mobi6::read_mobi6;
+
 pub(crate) struct Kf8Content {
     /// `(full_path, xhtml, linear)` for each rebuilt file, in reading order.
     pub sections: Vec<(String, String, bool)>,
@@ -237,6 +240,57 @@ fn read_index(recs: &Records, idx: usize) -> Result<IndexData, String> {
         }
     }
     Ok(IndexData { table, cncx })
+}
+
+/// All of a book's text records, decompressed and joined. Amazon's own tools compress with
+/// HUFF/CDIC; calibre and most others with PalmDOC.
+fn decompress_text(
+    recs: &Records,
+    rec0: &[u8],
+    compression: u16,
+    num_text: usize,
+    trailing_flags: u32,
+) -> Result<Vec<u8>, String> {
+    let mut huff = if compression == 17480 {
+        let first = be32(rec0, 112).ok_or("short header")? as usize;
+        let count = be32(rec0, 116).ok_or("short header")? as usize;
+        Some(HuffCdic::read(recs, first, count)?)
+    } else {
+        None
+    };
+    let mut text = Vec::new();
+    for i in 1..=num_text {
+        let rec = recs.rel(i).ok_or("text record missing")?;
+        let trim = if trailing_flags != 0 {
+            crate::mobi::trailing_data_size(rec, trailing_flags)
+        } else {
+            0
+        };
+        let payload = &rec[..rec.len().saturating_sub(trim)];
+        match compression {
+            1 => text.extend_from_slice(payload),
+            2 => text.extend_from_slice(&crate::mobi::decompress_palmdoc(payload)),
+            17480 => match huff.as_mut() {
+                Some(h) => text.extend_from_slice(&h.decompress(payload, 0)?),
+                None => return Err("HUFF/CDIC tables missing".into()),
+            },
+            _ => return Err("unknown compression".into()),
+        }
+    }
+    Ok(text)
+}
+
+/// Amazon's books keep the cover out of the pages (a Kindle shows it on its own), so a reader
+/// that shows only the pages never shows it. As calibre's viewer does, a book whose cover no
+/// page shows gets a cover page first.
+fn add_cover_page(sections: &mut Vec<(String, String, bool)>, cover: &str) {
+    let file = cover.rsplit('/').next().unwrap_or(cover);
+    if !sections.iter().any(|(_, html, _)| html.contains(file)) {
+        sections.insert(
+            0,
+            (format!("{TEXT_DIR}/cover.xhtml"), cover_page(cover), true),
+        );
+    }
 }
 
 // ---- HUFF/CDIC ------------------------------------------------------------------------------
@@ -468,34 +522,7 @@ pub(crate) fn read(input: Kf8Input) -> Result<Kf8Content, String> {
         return Err("KF8 book has no skeleton/fragment index".into());
     }
 
-    // Decompress all text records. Amazon's own tools compress with HUFF/CDIC; calibre and most
-    // others with PalmDOC.
-    let mut huff = if compression == 17480 {
-        let first = be32(rec0, 112).ok_or("short header")? as usize;
-        let count = be32(rec0, 116).ok_or("short header")? as usize;
-        Some(HuffCdic::read(&recs, first, count)?)
-    } else {
-        None
-    };
-    let mut text = Vec::new();
-    for i in 1..=num_text {
-        let rec = recs.rel(i).ok_or("text record missing")?;
-        let trim = if trailing_flags != 0 {
-            crate::mobi::trailing_data_size(rec, trailing_flags)
-        } else {
-            0
-        };
-        let payload = &rec[..rec.len().saturating_sub(trim)];
-        match compression {
-            1 => text.extend_from_slice(payload),
-            2 => text.extend_from_slice(&crate::mobi::decompress_palmdoc(payload)),
-            17480 => match huff.as_mut() {
-                Some(h) => text.extend_from_slice(&h.decompress(payload, 0)?),
-                None => return Err("HUFF/CDIC tables missing".into()),
-            },
-            _ => return Err("unknown KF8 compression".into()),
-        }
-    }
+    let text = decompress_text(&recs, rec0, compression, num_text, trailing_flags)?;
 
     // Flow table. Without one, the whole text is flow 0.
     let mut fdst = Vec::new();
@@ -609,17 +636,8 @@ pub(crate) fn read(input: Kf8Input) -> Result<Kf8Content, String> {
 
     let cover_href = input.cover_offset.and_then(|off| reader.resource(off + 1));
 
-    // Amazon's books keep the cover out of the pages (a Kindle shows it on its own), so a reader
-    // that shows only the pages never shows it. As calibre's viewer does, a book whose cover no
-    // page shows gets a cover page first.
     if let Some(cover) = &cover_href {
-        let file = cover.rsplit('/').next().unwrap_or(cover);
-        if !sections.iter().any(|(_, html, _)| html.contains(file)) {
-            sections.insert(
-                0,
-                (format!("{TEXT_DIR}/cover.xhtml"), cover_page(cover), true),
-            );
-        }
+        add_cover_page(&mut sections, cover);
     }
 
     Ok(Kf8Content {
