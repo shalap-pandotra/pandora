@@ -81,11 +81,18 @@ pub fn open_window(app: &AppHandle, path: PathBuf, uuid: Option<String>) -> Resu
         .inner_size(720.0, 900.0)
         .min_inner_size(400.0, 400.0)
         .build();
-    if let Err(e) = built {
-        state.uuids.lock().unwrap_or_else(PoisonError::into_inner).remove(&label);
-        state.files.lock().unwrap_or_else(PoisonError::into_inner).remove(&label);
-        return Err(e.to_string());
-    }
+    let window = match built {
+        Ok(window) => window,
+        Err(e) => {
+            state.uuids.lock().unwrap_or_else(PoisonError::into_inner).remove(&label);
+            state.files.lock().unwrap_or_else(PoisonError::into_inner).remove(&label);
+            return Err(e.to_string());
+        }
+    };
+    #[cfg(windows)]
+    crate::edge::watch(&window);
+    #[cfg(not(windows))]
+    let _ = window;
     Ok(())
 }
 

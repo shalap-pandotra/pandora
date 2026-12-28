@@ -11,6 +11,8 @@ mod epub_meta;
 mod add;
 mod export;
 mod book_cache;
+#[cfg(windows)]
+mod edge;
 
 use std::sync::Mutex;
 use tauri::State;
@@ -559,13 +561,13 @@ fn nudge_pointer() {
         let scale = |v: i32, origin: i32, size: i32| ((v - origin) as i64 * 65535 / (size - 1) as i64) as i32;
         let mut input = INPUT::default();
         input.r#type = INPUT_MOUSE;
-        input.Anonymous.mi.dx = scale(p.x + 2, vx, vw);
+        input.Anonymous.mi.dx = scale(p.x + 1, vx, vw);
         input.Anonymous.mi.dy = scale(p.y, vy, vh);
         input.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
         let (x, y) = (p.x, p.y);
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            std::thread::sleep(std::time::Duration::from_millis(200));
             SetCursorPos(x, y);
         });
     }

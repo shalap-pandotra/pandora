@@ -29,6 +29,7 @@ export function kindOf(/** @type {Element} */ a) {
   if (['biblioref', 'glossref', 'noteref'].some((x) => t.has(x)) || ['doc-biblioref', 'doc-glossref', 'doc-noteref'].some((x) => r.has(x))) return 'footnote';
   if (isBacklink(a)) return 'peek';
   if (isSuper(a) || (a.children.length === 1 && isSuper(a.children[0])) || inSuper(a)) return 'footnote';
+  if (/^[*\u2020\u2021\u00a7\u00b6]+\d*$/.test(textOf(a))) return 'footnote';
   return 'peek';
 }
 
@@ -137,7 +138,11 @@ function noteHtml(block, ids, label = true) {
   for (const a of [...copy.querySelectorAll('a')]) {
     const fragment = (a.getAttribute('href') ?? '').split('#')[1];
     const arrow = /^[\s\u21a9\u21b5\u2191^]*$|^back$/i.test(textOf(a));
-    if (isBacklink(a) || arrow || (fragment && ids.includes(fragment))) a.remove();
+    if (isBacklink(a) || arrow || (fragment && ids.includes(fragment))) {
+
+      if (!arrow && /\p{L}{2}/u.test(textOf(a))) a.replaceWith(...a.childNodes);
+      else a.remove();
+    }
   }
   const html = copy.matches('li, aside') ? copy.innerHTML : copy.outerHTML;
   const safe = clean(html);
