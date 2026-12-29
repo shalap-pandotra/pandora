@@ -19,10 +19,7 @@
   --zen-font-sans: 'Public Sans Variable', 'Public Sans', sans-serif;
 }
 
-/* No scroll bounce anywhere: a scroll area stops dead at its ends, with no stretch and
-   spring back (WebView2's elastic overscroll), and never passes the scroll on to the
-   area around it. */
-html, body, * {
+html, body {
   overscroll-behavior: none;
 }
 

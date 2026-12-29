@@ -16,6 +16,8 @@
     "allow-editor-load",
     "allow-editor-read",
     "allow-editor-stage",
-    "allow-editor-save"
+    "allow-editor-save",
+    "allow-editor-beautify",
+    "allow-editor-beautify-all"
   ]
 }

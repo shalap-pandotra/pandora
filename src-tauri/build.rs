@@ -28,6 +28,8 @@ fn main() {
         "editor_read",
         "editor_stage",
         "editor_save",
+        "editor_beautify",
+        "editor_beautify_all",
         "reader_load",
         "reader_settings",
         "set_reader_settings",

@@ -289,6 +289,32 @@ pub fn stage(app: &AppHandle, label: &str, name: String, text: String) -> Result
     })
 }
 
+/// Every page, stylesheet and XML file of the book tidied, with changes not yet saved. Files that
+/// are already tidy, or that could not be tidied safely, are left out.
+pub fn beautify_all(app: &AppHandle, label: &str) -> Result<Vec<(String, String)>, String> {
+    let files: Vec<(String, String)> = with_book(app, label, |book| {
+        let mut zip = archive(&book.bytes)?;
+        let mut out = Vec::new();
+        for i in 0..zip.len() {
+            let Ok(name) = zip.by_index_raw(i).and_then(|e| Ok(e.name()?.to_string())) else { continue };
+            let (kind, editable) = kind_of(&name);
+            if !editable || kind == "other" {
+                continue;
+            }
+            let text = match book.staged.get(&name) {
+                Some(text) => text.clone(),
+                None => match entry_bytes(&mut zip, &name).map(String::from_utf8) {
+                    Some(Ok(text)) => text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text),
+                    _ => continue,
+                },
+            };
+            out.push((name, text));
+        }
+        Ok(out)
+    })?;
+    Ok(files.into_iter().filter_map(|(name, text)| crate::beautify::beautify(&name, &text).map(|tidy| (name, tidy))).collect())
+}
+
 /// Writes every staged change into the book file. The old file is copied to the backups first,
 /// and the new one has to open as an EPUB before it replaces the book. Gives back the book's
 /// library and id, and its new size, so the library's record of the file can be updated.

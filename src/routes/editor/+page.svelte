@@ -230,6 +230,63 @@ function textOf(/** @type {string} */ name) {
   return state ? state.doc.toString() : null;
 }
 
+// ---- Tidying
+
+/** Replaces a file's whole text as one edit, so Ctrl+Z undoes it like any other. */
+function replaceText(/** @type {string} */ name, /** @type {string} */ text) {
+  if (name === current && view) {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: 0 } });
+    return;
+  }
+  const state = states.get(name);
+  if (!state) return;
+  states.set(name, state.update({ changes: { from: 0, to: state.doc.length, insert: text }, selection: { anchor: 0 } }).state);
+  edited(name, text);
+}
+
+async function beautifyFile() {
+  const name = current;
+  if (!view || !entryOf(name)?.editable) return;
+  const text = view.state.doc.toString();
+  try {
+    const tidy = /** @type {string | null} */ (await invoke('editor_beautify', { name, text }));
+    // Typing that happened meanwhile is never thrown away.
+    if (current !== name || view.state.doc.toString() !== text) return;
+    if (tidy == null) {
+      status = 'Already tidy, or could not be tidied safely';
+    } else {
+      replaceText(name, tidy);
+      status = 'Beautified';
+    }
+    statusIsError = false;
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+  }
+}
+
+async function beautifyAll() {
+  try {
+    // The backend tidies what it has, so everything typed so far goes to it first.
+    await Promise.all([...stageTimers.keys()].map((name) => stage(name)));
+    if (view && current && states.has(current)) states.set(current, view.state);
+    const tidied = /** @type {[string, string][]} */ (await invoke('editor_beautify_all'));
+    for (const [name, text] of tidied) {
+      if (!states.has(name)) {
+        const original = /** @type {string} */ (await invoke('editor_read', { name }));
+        originals.set(name, original);
+        states.set(name, makeState(name, original));
+      }
+      replaceText(name, text);
+    }
+    status = tidied.length ? `Beautified ${tidied.length} ${tidied.length === 1 ? 'file' : 'files'}` : 'Every file is already tidy';
+    statusIsError = false;
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+  }
+}
+
 // ---- Saving
 
 async function save() {
@@ -465,6 +522,9 @@ onMount(() => {
   <div class="toolbar">
     <button class="zen-btn tool" disabled={!changedCount || saving} onclick={save}>Save</button>
     <span class="hint">Ctrl+S</span>
+    <span class="divider"></span>
+    <button class="zen-btn tool" disabled={!entryOf(current)?.editable} onclick={beautifyFile}>Beautify file</button>
+    <button class="zen-btn tool" disabled={!entries.length} onclick={beautifyAll}>Beautify all</button>
     <span class="status" class:error={statusIsError}>{status || (changedCount ? `${changedCount} unsaved ${changedCount === 1 ? 'file' : 'files'}` : '')}</span>
     <span class="where">{current}</span>
   </div>
@@ -554,6 +614,7 @@ onMount(() => {
 .tool:disabled { opacity: 0.4; cursor: default; }
 .tool.primary { background: var(--zen-red); border-color: var(--zen-red); color: white; }
 .hint { color: var(--zen-text-faint); }
+.divider { width: 1px; height: 18px; margin: 0 4px; background: var(--zen-border); }
 .status { color: var(--zen-text-muted); }
 .status.error { color: var(--zen-red); }
 .where { margin-left: auto; color: var(--zen-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

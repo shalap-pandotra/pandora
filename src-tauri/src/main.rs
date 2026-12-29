@@ -12,6 +12,7 @@ mod add;
 mod export;
 mod book_cache;
 mod editor;
+mod beautify;
 #[cfg(windows)]
 mod edge;
 
@@ -384,6 +385,18 @@ fn editor_stage(app: tauri::AppHandle, window: tauri::WebviewWindow, name: Strin
     editor::stage(&app, window.label(), name, text)
 }
 
+/// One file's text tidied, or nothing when it is already tidy or could not be tidied safely.
+#[tauri::command]
+async fn editor_beautify(name: String, text: String) -> Option<String> {
+    beautify::beautify(&name, &text)
+}
+
+/// Every page, stylesheet and XML file in the window's book, tidied.
+#[tauri::command]
+async fn editor_beautify_all(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Vec<(String, String)>, String> {
+    editor::beautify_all(&app, window.label())
+}
+
 /// Saves the editor's changes into the book file, with a backup of the file as it was.
 #[tauri::command]
 async fn editor_save(app: tauri::AppHandle, window: tauri::WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
@@ -710,6 +723,8 @@ fn main() {
             editor_read,
             editor_stage,
             editor_save,
+            editor_beautify,
+            editor_beautify_all,
             reader_load,
             reader_settings,
             set_reader_settings,
