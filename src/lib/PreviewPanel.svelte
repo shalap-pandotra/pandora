@@ -18,6 +18,17 @@ export async function openBook() {
   }
 }
 
+// Also called from the library's T key.
+export async function editBook() {
+  if (!book) return;
+  openError = '';
+  try {
+    await invoke('open_editor', { bookId: book.id });
+  } catch (e) {
+    openError = String(e);
+  }
+}
+
 $effect(() => {
   openError = '';
   if (!book) {
@@ -80,6 +91,7 @@ let sanitizedComments = $derived(comments ? DOMPurify.sanitize(comments) : null)
 
       <div class="meta-actions">
         <button class="zen-btn btn-primary" onclick={openBook}>Open book</button>
+        <button class="zen-btn btn-secondary" onclick={editBook}>Edit book</button>
         {#if openError}<span class="open-error">{openError}</span>{/if}
       </div>
     </div>
@@ -170,6 +182,7 @@ let sanitizedComments = $derived(comments ? DOMPurify.sanitize(comments) : null)
 .pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .pill { padding: 4px 12px; border-radius: 999px; font-size: 12px; background: var(--zen-pill-bg); color: var(--zen-text-secondary); }
 .btn-primary { height: 38px; padding: 0 18px; border-radius: 2px; background: var(--zen-red); color: white; font-size: 13px; font-weight: 500; }
+.btn-secondary { height: 38px; padding: 0 18px; border-radius: 2px; border-color: var(--zen-border); background: var(--zen-panel); color: var(--zen-text-secondary); font-size: 13px; font-weight: 500; }
 @container preview (max-height: 335px) and (min-width: 800px) {
   .meta {
     display: grid;

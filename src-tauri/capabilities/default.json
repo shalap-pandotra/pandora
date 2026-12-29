@@ -38,6 +38,7 @@
     "allow-preview-cover",
     "allow-save-last-library-path",
     "allow-load-last-library-path",
-    "allow-open-book"
+    "allow-open-book",
+    "allow-open-editor"
   ]
 }

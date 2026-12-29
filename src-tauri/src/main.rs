@@ -11,6 +11,7 @@ mod epub_meta;
 mod add;
 mod export;
 mod book_cache;
+mod editor;
 #[cfg(windows)]
 mod edge;
 
@@ -353,6 +354,62 @@ async fn open_book(app: tauri::AppHandle, book_id: i64, state: State<'_, AppStat
     reader::open_window(&app, path, uuid)
 }
 
+/// Opens the book editor for a library book's EPUB.
+#[tauri::command]
+async fn open_editor(app: tauri::AppHandle, book_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    let library = get_path(&state)?;
+    let path = with_conn(&state, |conn| library::epub_path(conn, &library, book_id).map_err(|e| e.to_string()))?
+        .ok_or("Only EPUB books can be edited, and this book has no EPUB")?;
+    if !path.is_file() {
+        return Err("The book's file is missing from the library folder".to_string());
+    }
+    let title: String = with_conn(&state, |conn| {
+        conn.query_row("SELECT title FROM books WHERE id = ?1", [book_id], |r| r.get(0)).map_err(|e| e.to_string())
+    })?;
+    editor::open_window(&app, path, Some((library, book_id)), title)
+}
+
+#[tauri::command]
+fn editor_load(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<editor::EditorBook, String> {
+    editor::load(&app, window.label())
+}
+
+#[tauri::command]
+fn editor_read(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String) -> Result<String, String> {
+    editor::read(&app, window.label(), &name)
+}
+
+#[tauri::command]
+fn editor_stage(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String, text: String) -> Result<(), String> {
+    editor::stage(&app, window.label(), name, text)
+}
+
+/// Saves the editor's changes into the book file, with a backup of the file as it was.
+#[tauri::command]
+async fn editor_save(app: tauri::AppHandle, window: tauri::WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
+    let backups = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("book-backups");
+    let label = window.label().to_string();
+    let saver = app.clone();
+    let (book, size) = tauri::async_runtime::spawn_blocking(move || editor::save(&saver, &label, &backups))
+        .await
+        .map_err(|e| e.to_string())??;
+    // calibre keeps each file's size in the database. Only the library the book came from is
+    // touched, and only when Pandora may write to it.
+    if let Some((library, id)) = book {
+        if get_path(&state).ok().as_deref() == Some(library.as_str()) {
+            if let Ok(conn) = library::open_library_rw(&library) {
+                if compat::check_write_support(&conn).is_ok() {
+                    let _ = conn.execute(
+                        "UPDATE data SET uncompressed_size = ?1 WHERE book = ?2 AND upper(format) = 'EPUB'",
+                        rusqlite::params![size as i64, id],
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn reader_load(app: tauri::AppHandle, state: State<AppState>, window: tauri::WebviewWindow) -> Result<reader::OpenedBook, String> {
     let mut opened = reader::load(&app, window.label())?;
@@ -595,11 +652,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(reader::ReaderState::default())
+        .manage(editor::EditorState::default())
         .register_asynchronous_uri_scheme_protocol(reader::PROTOCOL, reader::protocol)
+        .register_asynchronous_uri_scheme_protocol(editor::PROTOCOL, editor::protocol)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 if window.label() == "main" {
                     release_library(window.app_handle());
+                } else if window.label().starts_with("editor-") {
+                    editor::forget(window.app_handle(), window.label());
                 } else {
                     reader::forget(window.app_handle(), window.label());
                 }
@@ -644,6 +705,11 @@ fn main() {
             save_last_library_path,
             load_last_library_path,
             open_book,
+            open_editor,
+            editor_load,
+            editor_read,
+            editor_stage,
+            editor_save,
             reader_load,
             reader_settings,
             set_reader_settings,

@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "editor",
+  "description": "Capability for the book editor windows",
+  "windows": [
+    "editor-*"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-title",
+    "allow-editor-load",
+    "allow-editor-read",
+    "allow-editor-stage",
+    "allow-editor-save"
+  ]
+}

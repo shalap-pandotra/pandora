@@ -79,12 +79,36 @@ The application icon is original artwork by the author of Pandora.
 | [@tauri-apps/plugin-opener](https://github.com/tauri-apps/plugins-workspace) | 2.5.5 | MIT OR Apache-2.0 |
 | [@types/trusted-types](https://github.com/DefinitelyTyped/DefinitelyTyped) | 2.0.7 | MIT |
 | [dompurify](https://github.com/cure53/DOMPurify) | 3.4.16 | MPL-2.0 OR Apache-2.0 (used under Apache-2.0) |
+| [codemirror](https://github.com/codemirror/basic-setup) | 6.0.2 | MIT |
+| [@codemirror/autocomplete](https://github.com/codemirror/autocomplete) | 6.20.4 | MIT |
+| [@codemirror/commands](https://github.com/codemirror/commands) | 6.11.2 | MIT |
+| [@codemirror/lang-css](https://github.com/codemirror/lang-css) | 6.3.1 | MIT |
+| [@codemirror/lang-html](https://github.com/codemirror/lang-html) | 6.4.12 | MIT |
+| [@codemirror/lang-javascript](https://github.com/codemirror/lang-javascript) | 6.2.5 | MIT |
+| [@codemirror/lang-xml](https://github.com/codemirror/lang-xml) | 6.1.0 | MIT |
+| [@codemirror/language](https://github.com/codemirror/language) | 6.13.1 | MIT |
+| [@codemirror/lint](https://github.com/codemirror/lint) | 6.9.8 | MIT |
+| [@codemirror/search](https://github.com/codemirror/search) | 6.7.3 | MIT |
+| [@codemirror/state](https://github.com/codemirror/state) | 6.7.6 | MIT |
+| [@codemirror/streamparser](https://github.com/codemirror/streamparser) | 6.0.0 | MIT |
+| [@codemirror/view](https://github.com/codemirror/view) | 6.44.5 | MIT |
+| [@lezer/common](https://github.com/lezer-parser/common) | 1.5.7 | MIT |
+| [@lezer/css](https://github.com/lezer-parser/css) | 1.3.9 | MIT |
+| [@lezer/highlight](https://github.com/lezer-parser/highlight) | 1.2.5 | MIT |
+| [@lezer/html](https://github.com/lezer-parser/html) | 1.3.14 | MIT |
+| [@lezer/javascript](https://github.com/lezer-parser/javascript) | 1.5.8 | MIT |
+| [@lezer/lr](https://github.com/lezer-parser/lr) | 1.4.14 | MIT |
+| [@lezer/xml](https://github.com/lezer-parser/xml) | 1.0.7 | MIT |
+| [@marijn/find-cluster-break](https://github.com/marijnh/find-cluster-break) | 1.0.4 | MIT |
+| [crelt](https://github.com/marijnh/crelt) | 1.0.7 | MIT |
+| [style-mod](https://github.com/marijnh/style-mod) | 4.1.5 | MIT |
+| [w3c-keyname](https://github.com/marijnh/w3c-keyname) | 2.2.8 | MIT |
 | [svelte](https://github.com/sveltejs/svelte) | (see package.json) | MIT |
 | [@sveltejs/kit](https://github.com/sveltejs/kit) | (see package.json) | MIT |
 | [@fontsource-variable/fraunces](https://github.com/fontsource/font-files) | (see package.json) | OFL-1.1 (the font files) |
 | [@fontsource-variable/public-sans](https://github.com/fontsource/font-files) | (see package.json) | OFL-1.1 (the font files) |
 
-Svelte and SvelteKit are build tools whose small runtime is compiled into the app.
+Svelte and SvelteKit are build tools whose small runtime is compiled into the app. The CodeMirror, Lezer and related packages (the book editor's code editor) are copyright Marijn Haverbeke and others.
 
 ## Rust crates
 

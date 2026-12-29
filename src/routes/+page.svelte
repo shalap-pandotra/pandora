@@ -178,6 +178,10 @@ onMount(() => {
       e.preventDefault();
       openEditor();
     }
+    if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing && editIndex < 0) {
+      e.preventDefault();
+      previewPanel?.editBook();
+    }
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing && editIndex < 0) {
       e.preventDefault();
       const search = /** @type {HTMLInputElement | null} */ (document.getElementById('lib-search'));
