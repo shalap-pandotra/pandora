@@ -25,6 +25,8 @@
     "allow-reader-replace",
     "allow-reader-settings",
     "allow-set-reader-settings",
+    "allow-set-reader-default",
+    "allow-reset-reader-book",
     "allow-reader-position",
     "allow-save-reader-position",
     "allow-reader-library-books"

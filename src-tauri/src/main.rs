@@ -462,13 +462,23 @@ fn open_handed_book(app: &tauri::AppHandle, path: std::path::PathBuf) {
 }
 
 #[tauri::command]
-fn reader_settings(app: tauri::AppHandle) -> reader::Settings {
-    reader::settings(&app)
+fn reader_settings(app: tauri::AppHandle, key: Option<String>) -> reader::BookView {
+    reader::book_settings(&app, key.as_deref())
 }
 
 #[tauri::command]
-fn set_reader_settings(app: tauri::AppHandle, window: tauri::WebviewWindow, settings: reader::Settings) -> Result<reader::Settings, String> {
-    reader::set_settings(&app, window.label(), settings)
+fn set_reader_settings(app: tauri::AppHandle, window: tauri::WebviewWindow, key: Option<String>, settings: reader::Settings) -> Result<reader::BookView, String> {
+    reader::set_book_settings(&app, window.label(), key, settings)
+}
+
+#[tauri::command]
+fn set_reader_default(app: tauri::AppHandle, window: tauri::WebviewWindow, key: Option<String>, settings: reader::Settings) -> Result<reader::BookView, String> {
+    reader::set_default_settings(&app, window.label(), key, settings)
+}
+
+#[tauri::command]
+fn reset_reader_book(app: tauri::AppHandle, window: tauri::WebviewWindow, key: String) -> Result<reader::BookView, String> {
+    reader::reset_book_settings(&app, window.label(), key)
 }
 
 #[tauri::command]
@@ -637,6 +647,8 @@ fn main() {
             reader_load,
             reader_settings,
             set_reader_settings,
+            set_reader_default,
+            reset_reader_book,
             reader_position,
             save_reader_position,
             reader_library_books,

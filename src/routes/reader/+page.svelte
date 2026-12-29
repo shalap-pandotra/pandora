@@ -44,11 +44,13 @@ let fullscreen = $state(false);
 /** Height of the cover over a part-shown line at the bottom of the screen (see coverCutLine). */
 let cutoff = $state(0);
 let settings = $state({ font_step: 0, line_step: 0, padding: { top: 32, right: 48, bottom: 32, left: 48 }, two_columns: false, theme: 'sepia-light' });
+/** Whether the book shown has its own settings, rather than following the defaults. */
+let ownSettings = $state(false);
 let area = $state({ width: 0, height: 0 });
 let readingEl = $state();
 /** @type {any} */
 let view;
-let positionKey = '';
+let positionKey = $state('');
 let ready = false;
 let backSpot = $state(/** @type {string | null} */ (null));
 let holdSaves = false;
@@ -270,11 +272,44 @@ function stepSpacing(/** @type {number} */ delta) {
   if (line_step !== settings.line_step) saveSettings({ ...settings, line_step });
 }
 
-// ---- Settings, shared with every other reader window
-
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let settingsTimer;
 let settingsSeq = 0;
+/** The book a waiting save belongs to, so a save that lands after a book swap goes to the right one. */
+let settingsKey = '';
+
+/** Shows settings as the backend returned them for this book. */
+function takeSettings(/** @type {any} */ view) {
+  settings = view.settings;
+  ownSettings = view.own;
+}
+
+/** Reads this book's settings again, after another window changed the defaults or this book's own. */
+function refreshSettings() {
+  if (settingsTimer) return;
+  invoke('reader_settings', { key: positionKey || null }).then(takeSettings).catch(() => {});
+}
+
+/** Makes what this book shows the defaults for every book. */
+function useAsDefault() {
+  clearTimeout(settingsTimer);
+  settingsTimer = undefined;
+  settingsSeq++;
+  invoke('set_reader_default', { key: positionKey || null, settings: $state.snapshot(settings) })
+    .then(takeSettings)
+    .catch((e) => console.error('Could not save the default settings:', e));
+}
+
+/** Drops this book's own settings, so it follows the defaults again. */
+function resetBookSettings() {
+  if (!positionKey) return;
+  clearTimeout(settingsTimer);
+  settingsTimer = undefined;
+  settingsSeq++;
+  invoke('reset_reader_book', { key: positionKey })
+    .then(takeSettings)
+    .catch((e) => console.error('Could not reset the book settings:', e));
+}
 
 /**
  * Applies new settings here at once and saves them. A burst of changes, like typing in a padding
@@ -283,6 +318,7 @@ let settingsSeq = 0;
 function saveSettings(/** @type {typeof settings} */ next, wait = 0) {
   settings = next;
   settingsSeq++;
+  settingsKey = positionKey;
   clearTimeout(settingsTimer);
   if (wait) settingsTimer = setTimeout(flushSettings, wait);
     else flushSettings();
@@ -292,10 +328,13 @@ function flushSettings() {
   clearTimeout(settingsTimer);
   settingsTimer = undefined;
   const seq = settingsSeq;
-  return invoke('set_reader_settings', { settings: $state.snapshot(settings) })
-    .then((stored) => {
-      // Only the reply to the newest change may replace what is shown here.
-      if (seq === settingsSeq && JSON.stringify(stored) !== JSON.stringify(settings)) settings = /** @type {any} */ (stored);
+  const key = settingsKey;
+  return invoke('set_reader_settings', { key: key || null, settings: $state.snapshot(settings) })
+    .then((/** @type {any} */ stored) => {
+      // Only the reply to the newest change, for the book still shown, may replace what is shown here.
+      if (seq !== settingsSeq || key !== positionKey) return;
+      ownSettings = stored.own;
+      if (JSON.stringify(stored.settings) !== JSON.stringify(settings)) settings = stored.settings;
     })
     .catch((e) => console.error('Could not save the reader settings:', e));
 }
@@ -1681,7 +1720,7 @@ async function showBook() {
     invoke('reader_position', { key: positionKey })
     .then((p) => p ?? (positionKey === legacyKey ? null : invoke('reader_position', { key: legacyKey })))
     .catch(() => null),
-    invoke('reader_settings').then((s) => (settings = /** @type {any} */ (s))).catch(() => {}),
+    invoke('reader_settings', { key: positionKey }).then(takeSettings).catch(() => {}),
   ]);
   appliedStep = settings.font_step;
   appliedLine = settings.line_step;
@@ -1767,7 +1806,10 @@ onMount(() => {
   /** @type {(() => void)[]} */
   const unlisten = [];
   listen('reader-settings', (/** @type {any} */ e) => {
-    if (e.payload.from !== appWindow.label) settings = e.payload.settings;
+    const { from, key } = e.payload;
+    // A change to another book's own settings does not touch this one.
+    if (from === appWindow.label || (key && key !== positionKey)) return;
+    refreshSettings();
   }).then((fn) => unlisten.push(fn));
   // A title changed in the library shows here at once.
   listen('book-title-changed', (/** @type {any} */ e) => {
@@ -1822,7 +1864,7 @@ onMount(() => {
       <ReaderToc toc={tocItems} current={tocCurrent} currentPath={tocPath} source={tocSource} onPick={pickToc} onClose={closeToc} />
     {/if}
     {#if panelOpen}
-      <ReaderSettings padding={settings.padding} twoColumns={settings.two_columns} lineStep={settings.line_step} lineMin={LINE_STEP_MIN} lineMax={LINE_STEP_MAX} theme={settings.theme} onTheme={setTheme} onLineStep={stepSpacing} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} onClose={togglePanel} />
+      <ReaderSettings padding={settings.padding} twoColumns={settings.two_columns} lineStep={settings.line_step} lineMin={LINE_STEP_MIN} lineMax={LINE_STEP_MAX} theme={settings.theme} own={ownSettings} hasBook={!!positionKey} onDefault={useAsDefault} onReset={resetBookSettings} onTheme={setTheme} onLineStep={stepSpacing} onLayout={setLayout} onChange={(/** @type {any} */ padding) => saveSettings({ ...settings, padding }, 300)} onClose={togglePanel} />
     {/if}
     {#if cutoff > 0}
       <div class="cutoff" style:left="{inset.left}px" style:right="{inset.right}px" style:bottom="{inset.bottom}px" style:height="{cutoff}px"></div>

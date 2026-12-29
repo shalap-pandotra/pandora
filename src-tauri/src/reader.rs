@@ -26,6 +26,7 @@ pub struct ReaderState {
     // Read from disk the first time they are needed.
     settings: Mutex<Option<Settings>>,
     positions: Mutex<Option<HashMap<String, Position>>>,
+    books: Mutex<Option<HashMap<String, BookSettings>>>,
 }
 
 #[derive(Serialize)]
@@ -296,7 +297,7 @@ fn read_entry(app: &AppHandle, label: &str, name: &str) -> Result<Response<Vec<u
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-// Settings shared by every reader window, saved in one small file.
+// Settings: the defaults every book starts from, and what single books change from them.
 
 const FONT_STEP_MIN: i32 = -5;
 const FONT_STEP_MAX: i32 = 10;
@@ -349,10 +350,66 @@ impl Settings {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct BookSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    font_step: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    padding: Option<Padding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    two_columns: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line_step: Option<i32>,
+}
+
+impl BookSettings {
+    /// What `wanted` changes from `defaults`. A setting put back to the default is dropped.
+    fn between(defaults: &Settings, wanted: &Settings) -> Self {
+        BookSettings {
+            font_step: (wanted.font_step != defaults.font_step).then_some(wanted.font_step),
+            padding: (wanted.padding != defaults.padding).then(|| wanted.padding.clone()),
+            two_columns: (wanted.two_columns != defaults.two_columns).then_some(wanted.two_columns),
+            line_step: (wanted.line_step != defaults.line_step).then_some(wanted.line_step),
+        }
+    }
+
+    /// The defaults with this book's changes on top.
+    fn over(&self, defaults: &Settings) -> Settings {
+        let mut settings = defaults.clone();
+        if let Some(step) = self.font_step {
+            settings.font_step = step;
+        }
+        if let Some(padding) = &self.padding {
+            settings.padding = padding.clone();
+        }
+        if let Some(two) = self.two_columns {
+            settings.two_columns = two;
+        }
+        if let Some(step) = self.line_step {
+            settings.line_step = step;
+        }
+        settings.clamped()
+    }
+
+    fn is_empty(&self) -> bool {
+        *self == BookSettings::default()
+    }
+}
+
+/// The settings a reader window uses, and whether its book has its own.
+#[derive(Serialize)]
+pub struct BookView {
+    settings: Settings,
+    own: bool,
+}
+
+/// Sent to every reader window when settings change. With no key the defaults changed, which
+/// reaches every book; with a key only that book's own settings did.
 #[derive(Serialize, Clone)]
 struct SettingsChanged {
-    settings: Settings,
     from: String,
+    key: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -445,8 +502,92 @@ pub fn set_settings(app: &AppHandle, from: &str, settings: Settings) -> Result<S
         write_json(app, SETTINGS_FILE, &settings)?;
         *cached = Some(settings.clone());
     }
-    let _ = app.emit("reader-settings", SettingsChanged { settings: settings.clone(), from: from.to_string() });
+    let _ = app.emit("reader-settings", SettingsChanged { from: from.to_string(), key: None });
     Ok(settings)
+}
+
+const BOOK_SETTINGS_FILE: &str = "reader-book-settings.json";
+
+/// Runs `f` on every book's own settings, read from disk the first time they are needed.
+fn with_books<T>(app: &AppHandle, f: impl FnOnce(&mut HashMap<String, BookSettings>) -> T) -> Result<T, String> {
+    let state = app.state::<ReaderState>();
+    let mut cached = state.books.lock().unwrap_or_else(PoisonError::into_inner);
+    if cached.is_none() {
+        // Never write over a file that could not be read.
+        *cached = Some(read_json(app, BOOK_SETTINGS_FILE)?);
+    }
+    Ok(f(cached.get_or_insert_with(HashMap::new)))
+}
+
+/// Saves `own` as the book's settings, or forgets them when there are none. The file is written
+/// first, so what is kept here never runs ahead of what is on disk. Says whether anything changed.
+fn store_book(app: &AppHandle, key: &str, own: BookSettings) -> Result<bool, String> {
+    with_books(app, |books| {
+        let wanted = (!own.is_empty()).then_some(own);
+        if books.get(key) == wanted.as_ref() {
+            return Ok(false);
+        }
+        let mut next = books.clone();
+        match wanted {
+            Some(own) => next.insert(key.to_string(), own),
+            None => next.remove(key),
+        };
+        write_json(app, BOOK_SETTINGS_FILE, &next)?;
+        *books = next;
+        Ok(true)
+    })?
+}
+
+/// The settings for a book: the defaults with its own changes on top. With no book, the defaults.
+pub fn book_settings(app: &AppHandle, key: Option<&str>) -> BookView {
+    let defaults = settings(app);
+    let own = key.and_then(|key| {
+        with_books(app, |books| books.get(key).cloned()).unwrap_or_else(|why| {
+            eprintln!("{why}");
+            None
+        })
+    });
+    match own {
+        Some(own) => BookView { settings: own.over(&defaults), own: true },
+        None => BookView { settings: defaults, own: false },
+    }
+}
+
+/// Saves settings changed in a book as that book's own. The theme goes to the defaults, as it is
+/// the same for every book. With no book, everything goes to the defaults.
+pub fn set_book_settings(app: &AppHandle, from: &str, key: Option<String>, wanted: Settings) -> Result<BookView, String> {
+    let wanted = wanted.clamped();
+    let Some(key) = key else {
+        set_settings(app, from, wanted)?;
+        return Ok(book_settings(app, None));
+    };
+    let mut defaults = settings(app);
+    if wanted.theme != defaults.theme {
+        defaults.theme = wanted.theme.clone();
+        defaults = set_settings(app, from, defaults)?;
+    }
+    if store_book(app, &key, BookSettings::between(&defaults, &wanted))? {
+        let _ = app.emit("reader-settings", SettingsChanged { from: from.to_string(), key: Some(key.clone()) });
+    }
+    Ok(book_settings(app, Some(&key)))
+}
+
+/// Makes a book's settings the defaults for every book, and that book follows the defaults again.
+pub fn set_default_settings(app: &AppHandle, from: &str, key: Option<String>, wanted: Settings) -> Result<BookView, String> {
+    set_settings(app, from, wanted)?;
+    if let Some(key) = &key {
+        store_book(app, key, BookSettings::default())?;
+    }
+    let _ = app.emit("reader-settings", SettingsChanged { from: from.to_string(), key: None });
+    Ok(book_settings(app, key.as_deref()))
+}
+
+/// Forgets a book's own settings, so it follows the defaults again.
+pub fn reset_book_settings(app: &AppHandle, from: &str, key: String) -> Result<BookView, String> {
+    if store_book(app, &key, BookSettings::default())? {
+        let _ = app.emit("reader-settings", SettingsChanged { from: from.to_string(), key: Some(key.clone()) });
+    }
+    Ok(book_settings(app, Some(&key)))
 }
 
 pub fn position(app: &AppHandle, key: &str) -> Option<Position> {

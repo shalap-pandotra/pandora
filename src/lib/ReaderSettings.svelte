@@ -5,7 +5,7 @@ import { cubicOut } from 'svelte/easing';
 
 const GLIDE = { duration: 70, easing: cubicOut };
 
-let { padding, twoColumns, lineStep = 0, lineMin = -2, lineMax = 10, theme = 'sepia-light', onChange, onLayout, onLineStep, onTheme, onClose } = $props();
+let { padding, twoColumns, lineStep = 0, lineMin = -2, lineMax = 10, theme = 'sepia-light', own = false, hasBook = false, onChange, onLayout, onLineStep, onTheme, onDefault, onReset, onClose } = $props();
 
 const THEMES = [
   { key: 'light', label: 'Light' },
@@ -102,6 +102,17 @@ onMount(() => inputs.top?.focus());
       <button class="zen-btn step" aria-label="Looser" disabled={lineStep >= lineMax} onclick={() => onLineStep(1)}>+</button>
       <button class="zen-btn choice" disabled={lineStep === 0} onclick={() => onLineStep(-lineStep)}>Reset</button>
     </div>
+    {#if hasBook}
+      <h2 class="second">This book</h2>
+      <p class="note">
+        {own ? 'Uses its own settings.' : 'Uses the default settings.'}
+        Changes here are for this book only. The theme is for every book.
+      </p>
+      <div class="choices">
+        <button class="zen-btn choice" disabled={!own} onclick={onDefault}>Use as default</button>
+        <button class="zen-btn choice" disabled={!own} onclick={onReset}>Reset to default</button>
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -156,4 +167,5 @@ h2.second { margin-top: 16px; }
   font-size: 16px; color: var(--zen-text-secondary);
 }
 .value { min-width: 36px; text-align: center; font-size: 13px; color: var(--zen-ink); }
+.note { margin: 0 0 10px; font-size: 12px; color: var(--zen-text-muted); }
 </style>
