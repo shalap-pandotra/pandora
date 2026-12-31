@@ -4,6 +4,8 @@ import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { onMount } from 'svelte';
 import TopBar from '../../lib/TopBar.svelte';
+import TocEditor from '../../lib/TocEditor.svelte';
+import { blockMenus } from '../../lib/pagePolish.js';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
@@ -35,6 +37,14 @@ let status = $state('');
 let statusIsError = $state(false);
 let previewError = $state('');
 let closing = $state(false);
+/** @type {HTMLDivElement | undefined} */
+let confirmEl = $state();
+// The question takes the focus, so Enter answers it and Tab moves between its buttons.
+$effect(() => {
+  if (closing) confirmEl?.querySelector('button')?.focus();
+});
+/** Whether the TOC editor is showing in place of the code. */
+let tocOpen = $state(false);
 let fileError = $state('');
 
 /** @type {HTMLDivElement | undefined} */
@@ -287,6 +297,55 @@ async function beautifyAll() {
   }
 }
 
+// ---- TOC
+
+/** Sends everything typed so far to the backend, which reads the book from what it has. */
+function flushStages() {
+  return Promise.all([...stageTimers.keys()].map((name) => stage(name)));
+}
+
+async function toggleToc() {
+  if (tocOpen) {
+    tocOpen = false;
+    return;
+  }
+  await flushStages();
+  if (view && current && states.has(current)) states.set(current, view.state);
+  tocOpen = true;
+}
+
+/** Shows a TOC entry's target in the preview, without opening its file in the editor. */
+function previewTarget(/** @type {string} */ target) {
+  const [name, fragment = ''] = target.split('#');
+  if (!entryOf(name)) return;
+  pendingFragment = fragment;
+  previewName = name;
+  renderPreview();
+}
+
+/** Writes a TOC into the book's files as edits: the NCX, the nav, and pages that need an id. */
+async function applyToc(/** @type {any[]} */ entries) {
+  try {
+    await flushStages();
+    const changes = /** @type {[string, string][]} */ (await invoke('editor_toc_apply', { entries }));
+    for (const [name, text] of changes) {
+      if (!states.has(name)) {
+        const original = /** @type {string} */ (await invoke('editor_read', { name }));
+        originals.set(name, original);
+        states.set(name, makeState(name, original));
+      }
+      replaceText(name, text);
+    }
+    status = `TOC applied to ${changes.length} ${changes.length === 1 ? 'file' : 'files'}`;
+    statusIsError = false;
+    return true;
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+    return false;
+  }
+}
+
 // ---- Saving
 
 async function save() {
@@ -437,6 +496,7 @@ function onFrameLoad() {
   const doc = frame?.contentDocument;
   const win = frame?.contentWindow;
   if (!doc || !win) return;
+  blockMenus(doc);
   if (pendingFragment) {
     doc.getElementById(pendingFragment)?.scrollIntoView();
     pendingFragment = '';
@@ -494,6 +554,8 @@ onMount(() => {
       if (current) closeTab(current);
     } else if (e.key === 'Escape' && closing) {
       closing = false;
+    } else if (e.key === 'Escape' && tocOpen) {
+      tocOpen = false;
     }
   };
   window.addEventListener('keydown', onKey, true);
@@ -519,19 +581,22 @@ onMount(() => {
 
 <div class="frame">
   <TopBar title={`${changedCount ? '• ' : ''}Editing ${title}`} />
-  <div class="toolbar">
+  <!-- While the unsaved-changes question is up, nothing behind it can be reached, by mouse or Tab. -->
+  <div class="toolbar" inert={closing}>
     <button class="zen-btn tool" disabled={!changedCount || saving} onclick={save}>Save</button>
     <span class="hint">Ctrl+S</span>
     <span class="divider"></span>
     <button class="zen-btn tool" disabled={!entryOf(current)?.editable} onclick={beautifyFile}>Beautify file</button>
     <button class="zen-btn tool" disabled={!entries.length} onclick={beautifyAll}>Beautify all</button>
+    <span class="divider"></span>
+    <button class="zen-btn tool" class:active={tocOpen} disabled={!entries.length} onclick={toggleToc}>TOC</button>
     <span class="status" class:error={statusIsError}>{status || (changedCount ? `${changedCount} unsaved ${changedCount === 1 ? 'file' : 'files'}` : '')}</span>
     <span class="where">{current}</span>
   </div>
   {#if loadError}
     <div class="message">{loadError}</div>
   {:else}
-    <div class="body">
+    <div class="body" inert={closing}>
       <nav class="files" aria-label="Files in the book">
         {#each groups as group}
           <h2>{group.label}</h2>
@@ -565,6 +630,9 @@ onMount(() => {
             {/each}
           </div>
         {/if}
+        {#if tocOpen}
+          <TocEditor page={previewName} onPreview={previewTarget} onApply={applyToc} onClose={() => (tocOpen = false)} />
+        {/if}
         <div class="code-area">
           <div class="code" class:hidden={!current || !entryOf(current)?.editable || !!fileError} bind:this={codeEl}></div>
           {#if fileError}
@@ -584,7 +652,7 @@ onMount(() => {
   {/if}
   {#if closing}
     <div class="backdrop" role="presentation">
-      <div class="confirm" role="dialog" aria-label="Unsaved changes">
+      <div class="confirm" role="dialog" aria-modal="true" aria-label="Unsaved changes" bind:this={confirmEl}>
         <p>{changedCount} {changedCount === 1 ? 'file has' : 'files have'} unsaved changes.</p>
         <div class="choices">
           <button class="zen-btn tool primary" onclick={saveAndClose} disabled={saving}>Save and close</button>
@@ -612,6 +680,7 @@ onMount(() => {
   font-size: 13px; color: var(--zen-text-secondary);
 }
 .tool:disabled { opacity: 0.4; cursor: default; }
+.tool.active { background: #F7C7CE; border-color: #F7C7CE; color: var(--zen-red); }
 .tool.primary { background: var(--zen-red); border-color: var(--zen-red); color: white; }
 .hint { color: var(--zen-text-faint); }
 .divider { width: 1px; height: 18px; margin: 0 4px; background: var(--zen-border); }
@@ -638,7 +707,7 @@ onMount(() => {
 .file.on, .file.on:hover { background: #F7C7CE; color: var(--zen-red); font-weight: 500; }
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--zen-red); }
-.code-pane { min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--zen-border); background: var(--zen-panel); }
+.code-pane { position: relative; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--zen-border); background: var(--zen-panel); }
 .tabs {
   flex: none; display: flex; overflow-x: auto; scrollbar-width: thin;
   border-bottom: 1px solid var(--zen-border); background: var(--zen-bg);

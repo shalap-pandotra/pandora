@@ -27,7 +27,7 @@ pub fn beautify(name: &str, text: &str) -> Option<String> {
 // ---- Reading tags
 
 #[derive(Debug, Clone, Copy)]
-enum Tok<'a> {
+pub(crate) enum Tok<'a> {
     Text(&'a str),
     /// The untouched insides of a pre, script, style or textarea.
     Raw(&'a str),
@@ -67,9 +67,7 @@ fn local(name: &str) -> String {
     name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase()
 }
 
-/// Splits markup into tags and text. With `raw`, the insides of pre, script, style and textarea
-/// come back whole. Nothing comes back for markup with a tag or comment that never ends.
-fn tokens(s: &str, raw: bool) -> Option<Vec<Tok<'_>>> {
+pub(crate) fn tokens(s: &str, raw: bool) -> Option<Vec<Tok<'_>>> {
     let mut out = Vec::new();
     let mut text_from = 0;
     let mut i = 0;

@@ -315,6 +315,80 @@ pub fn beautify_all(app: &AppHandle, label: &str) -> Result<Vec<(String, String)
     Ok(files.into_iter().filter_map(|(name, text)| crate::beautify::beautify(&name, &text).map(|tidy| (name, tidy))).collect())
 }
 
+/// A text file of the book as the editor has it: with changes not yet saved, and without a byte
+/// order mark. Nothing for a file that is missing or not UTF-8.
+fn current_text(book: &Editing, zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
+    if let Some(text) = book.staged.get(name) {
+        return Some(text.clone());
+    }
+    let text = String::from_utf8(entry_bytes(zip, name)?).ok()?;
+    Some(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
+}
+
+/// What the TOC tools need of the book: its pages in reading order, its NCX and nav documents
+/// (found through the OPF), and the text of each.
+fn toc_book(book: &Editing) -> Result<crate::toc::Book, String> {
+    let mut zip = archive(&book.bytes)?;
+    let container = entry_bytes(&mut zip, "META-INF/container.xml").unwrap_or_default();
+    let opf = opf_path_of(&String::from_utf8_lossy(&container)).map(|p| resolve("", &p)).ok_or("The book has no OPF")?;
+    let text = current_text(book, &mut zip, &opf).ok_or("The book's OPF could not be read")?;
+    let dir = opf.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    // Each manifest item's path, media type and properties, by its id.
+    let mut items: HashMap<String, (String, String, String)> = HashMap::new();
+    let mut ncx = None;
+    let mut nav = None;
+    for attrs in tags(&text, "item") {
+        let (Some(id), Some(href)) = (attr(attrs, "id"), attr(attrs, "href")) else { continue };
+        let path = resolve(dir, &href);
+        let media = attr(attrs, "media-type").unwrap_or_default();
+        let props = attr(attrs, "properties").unwrap_or_default();
+        if media == "application/x-dtbncx+xml" && ncx.is_none() {
+            ncx = Some(path.clone());
+        }
+        if props.split_whitespace().any(|p| p == "nav") {
+            nav = Some(path.clone());
+        }
+        items.insert(id, (path, media, props));
+    }
+    // The spine can name its NCX itself, which wins over guessing by media type.
+    if let Some(toc_id) = tags(&text, "spine").next().and_then(|attrs| attr(attrs, "toc")) {
+        if let Some((path, _, _)) = items.get(&toc_id) {
+            ncx = Some(path.clone());
+        }
+    }
+    let spine: Vec<String> = tags(&text, "itemref")
+        .filter(|attrs| attr(attrs, "linear").as_deref() != Some("no"))
+        .filter_map(|attrs| items.get(&attr(attrs, "idref")?).map(|(path, _, _)| path.clone()))
+        .collect();
+    let mut files = HashMap::new();
+    for name in spine.iter().chain(ncx.iter()).chain(nav.iter()) {
+        if !files.contains_key(name) {
+            if let Some(text) = current_text(book, &mut zip, name) {
+                files.insert(name.clone(), text);
+            }
+        }
+    }
+    Ok(crate::toc::Book { files, spine, ncx, nav })
+}
+
+/// The book's TOC as it is now.
+pub fn toc_read(app: &AppHandle, label: &str) -> Result<crate::toc::Read, String> {
+    with_book(app, label, |book| Ok(crate::toc::read(&toc_book(book)?)))
+}
+
+/// A TOC generated from the book's pages, for the TOC editor to show. Nothing in the book changes.
+pub fn toc_generate(app: &AppHandle, label: &str, mode: &str, number: bool) -> Result<Vec<crate::toc::Entry>, String> {
+    let book = with_book(app, label, |book| toc_book(book))?;
+    Ok(crate::toc::generate(&book, mode, number))
+}
+
+/// The files that change for `entries` to become the book's TOC, with their new text. The editor
+/// applies them as ordinary edits, so they can be undone and are only written on save.
+pub fn toc_apply(app: &AppHandle, label: &str, entries: &[crate::toc::Entry]) -> Result<Vec<(String, String)>, String> {
+    let book = with_book(app, label, |book| toc_book(book))?;
+    crate::toc::apply(&book, entries)
+}
+
 /// Writes every staged change into the book file. The old file is copied to the backups first,
 /// and the new one has to open as an EPUB before it replaces the book. Gives back the book's
 /// library and id, and its new size, so the library's record of the file can be updated.

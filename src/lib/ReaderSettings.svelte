@@ -106,7 +106,7 @@ onMount(() => inputs.top?.focus());
       <h2 class="second">This book</h2>
       <p class="note">
         {own ? 'Uses its own settings.' : 'Uses the default settings.'}
-        Changes here are for this book only. The theme is for every book.
+        Changes here are for this book only. 
       </p>
       <div class="choices">
         <button class="zen-btn choice" disabled={!own} onclick={onDefault}>Use as default</button>

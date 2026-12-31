@@ -10,6 +10,7 @@ import ReaderSettings from '../../lib/ReaderSettings.svelte';
 import ReaderPicker from '../../lib/ReaderPicker.svelte';
 import ReaderToc from '../../lib/ReaderToc.svelte';
 import LinkPreview from '../../lib/LinkPreview.svelte';
+import { blockMenus } from '../../lib/pagePolish.js';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { EPUB } from '../../lib/foliate/epub.js';
 import '../../lib/foliate/view.js';
@@ -1740,6 +1741,8 @@ async function showBook() {
   });
   view.addEventListener('load', (/** @type {any} */ e) => {
     const doc = e.detail.doc;
+    // Each page of the book is its own document, so the right-click menu is stopped in each.
+    blockMenus(doc);
     applyFont(doc);
     applyLineSpacing(doc);
     layoutFigures(doc);

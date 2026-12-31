@@ -13,6 +13,7 @@ mod export;
 mod book_cache;
 mod editor;
 mod beautify;
+mod toc;
 #[cfg(windows)]
 mod edge;
 
@@ -397,6 +398,21 @@ async fn editor_beautify_all(app: tauri::AppHandle, window: tauri::WebviewWindow
     editor::beautify_all(&app, window.label())
 }
 
+#[tauri::command]
+async fn editor_toc(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<toc::Read, String> {
+    editor::toc_read(&app, window.label())
+}
+
+#[tauri::command]
+async fn editor_toc_generate(app: tauri::AppHandle, window: tauri::WebviewWindow, mode: String, number: bool) -> Result<Vec<toc::Entry>, String> {
+    editor::toc_generate(&app, window.label(), &mode, number)
+}
+
+#[tauri::command]
+async fn editor_toc_apply(app: tauri::AppHandle, window: tauri::WebviewWindow, entries: Vec<toc::Entry>) -> Result<Vec<(String, String)>, String> {
+    editor::toc_apply(&app, window.label(), &entries)
+}
+
 /// Saves the editor's changes into the book file, with a backup of the file as it was.
 #[tauri::command]
 async fn editor_save(app: tauri::AppHandle, window: tauri::WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
@@ -725,6 +741,9 @@ fn main() {
             editor_save,
             editor_beautify,
             editor_beautify_all,
+            editor_toc,
+            editor_toc_generate,
+            editor_toc_apply,
             reader_load,
             reader_settings,
             set_reader_settings,

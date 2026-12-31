@@ -18,6 +18,9 @@
     "allow-editor-stage",
     "allow-editor-save",
     "allow-editor-beautify",
-    "allow-editor-beautify-all"
+    "allow-editor-beautify-all",
+    "allow-editor-toc",
+    "allow-editor-toc-generate",
+    "allow-editor-toc-apply"
   ]
 }
