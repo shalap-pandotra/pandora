@@ -10,6 +10,9 @@ import ReaderSettings from '../../lib/ReaderSettings.svelte';
 import ReaderPicker from '../../lib/ReaderPicker.svelte';
 import ReaderToc from '../../lib/ReaderToc.svelte';
 import LinkPreview from '../../lib/LinkPreview.svelte';
+import Annotator from '../../lib/Annotator.svelte';
+import HighlightsPanel from '../../lib/HighlightsPanel.svelte';
+import { cfiOf, sectionOf, newHighlight, overlaps, inBookOrder, drawHighlight, lastStyle, rememberStyle } from '../../lib/highlights.js';
 import { blockMenus } from '../../lib/pagePolish.js';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { EPUB } from '../../lib/foliate/epub.js';
@@ -60,6 +63,17 @@ let notice = $state('');
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let noticeTimer;
 let links = $state(/** @type {any} */ (null));
+/** The book's highlights that are not deleted, in book order, in calibre's form. */
+let marks = $state.raw(/** @type {any[]} */ ([]));
+/** Where new highlights are saved: "calibre" (the library) or "pandora". */
+let marksPlace = $state('pandora');
+let marksOpen = $state(false);
+/** The book's language, for the dictionary. */
+let bookLanguage = $state('');
+/** The bar over selected text or a clicked highlight. */
+let annot = $state.raw(/** @type {{ anchor: any, existing: any, text: string, index: number, range: Range } | null} */ (null));
+/** foliate's CFI for each highlight drawn, to the highlight's uuid. */
+const drawn = new Map();
 
 let inset = $derived.by(() => {
   let { top, right, bottom, left } = settings.padding;
@@ -1272,6 +1286,7 @@ async function togglePanel() {
   if (panelOpen) {
     tocOpen = false;
     pickerOpen = false;
+    marksOpen = false;
   }
   if (!panelOpen) {
     await tick();
@@ -1287,7 +1302,7 @@ function onKey(/** @type {KeyboardEvent} */ e) {
       links.hide();
       return;
     }
-    if (!e.ctrlKey && !e.altKey && !e.metaKey && ['c', 't', ' ', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && ['c', 't', 'h', ' ', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
       e.preventDefault();
       return;
     }
@@ -1312,6 +1327,11 @@ function onKey(/** @type {KeyboardEvent} */ e) {
   if (e.key === 'Escape' && tocOpen) {
     e.preventDefault();
     closeToc();
+    return;
+  }
+  if (e.key === 'Escape' && marksOpen) {
+    e.preventDefault();
+    closeMarks();
     return;
   }
   if (e.key === 'Escape' && pickerOpen) {
@@ -1345,7 +1365,7 @@ function onKey(/** @type {KeyboardEvent} */ e) {
     return;
   }
   // While the panel or the picker is open, it owns the keyboard.
-  if (!view || panelOpen || pickerOpen || tocOpen || e.altKey || e.metaKey) return;
+  if (!view || panelOpen || pickerOpen || tocOpen || marksOpen || e.altKey || e.metaKey) return;
   /** @type {Record<string, () => void>} */
   const moves = {
     ' ': () => stepScreen(e.shiftKey ? -1 : 1),
@@ -1357,11 +1377,12 @@ function onKey(/** @type {KeyboardEvent} */ e) {
     ArrowUp: () => stepLine(-1),
     c: () => goBack(),
     t: () => openToc(),
+    h: () => openMarks(),
   };
   const move = moves[e.key];
   if (move) {
     e.preventDefault();
-    if (e.key !== 'c' && e.key !== 't') backSpot = null;
+    if (e.key !== 'c' && e.key !== 't' && e.key !== 'h') backSpot = null;
     move();
   }
 }
@@ -1373,13 +1394,16 @@ let wheelLocked = false;
 let lastWheel = 0;
 
 function onWheel(/** @type {WheelEvent} */ e) {
+  // A definition or a note scrolls itself.
+  if (e.target instanceof Element && e.target.closest('.annotator')) return;
+  if (annot) closeAnnot();
   // A pinned note stays put, and nothing scrolls under it.
   if (links?.isPinned()) {
     e.preventDefault();
     return;
   }
   links?.hide();
-  if ((pickerOpen || tocOpen || panelOpen) && !e.ctrlKey) return;
+  if ((pickerOpen || tocOpen || panelOpen || marksOpen) && !e.ctrlKey) return;
   e.preventDefault();
   if (e.ctrlKey || !view) return;
   const delta = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
@@ -1539,6 +1563,7 @@ async function openToc() {
     // Something else may have taken the screen while the book was being read.
     if (!view || pickerOpen || outside) return;
     if (panelOpen) panelOpen = false;
+    marksOpen = false;
     tocItems = items;
     tocSource = source;
     tocCurrent = source === 'toc' ? (view.lastLocation?.tocItem?.href ?? '') : '';
@@ -1561,6 +1586,176 @@ async function pickToc(/** @type {string} */ href) {
   await followLink(href, { back: false });
   readingEl?.focus();
 }
+
+// ---- Highlights
+
+const isDark = () => settings.theme.endsWith('dark');
+
+/** Draws a highlight, if its chapter is showing. foliate draws the rest as their chapters load. */
+function showMark(/** @type {any} */ hl) {
+  const cfi = view?.book && cfiOf(view.book, hl);
+  if (!cfi) return;
+  drawn.set(cfi, hl.uuid);
+  view.addAnnotation({ value: cfi }).catch(() => {});
+}
+
+function hideMark(/** @type {any} */ hl) {
+  const cfi = view?.book && cfiOf(view.book, hl);
+  if (!cfi) return;
+  drawn.delete(cfi);
+  view.deleteAnnotation({ value: cfi }).catch(() => {});
+}
+
+async function loadMarks() {
+  const book = view?.book;
+  try {
+    /** @type {any} */
+    const loaded = await invoke('reader_highlights', { key: positionKey });
+    if (view?.book !== book) return; // another book opened meanwhile
+    marks = inBookOrder(book, loaded.highlights);
+    marksPlace = loaded.place;
+  } catch (e) {
+    console.error('Could not read the highlights:', e);
+    return;
+  }
+  for (const hl of marks) showMark(hl);
+}
+
+/** Saves a new or changed highlight, then draws it as saved. */
+async function saveMark(/** @type {any} */ hl) {
+  try {
+    /** @type {any} */
+    const saved = await invoke('save_highlight', { key: positionKey, highlight: hl });
+    const old = marks.find((m) => m.uuid === saved.uuid);
+    // The same place is simply drawn over. A moved one is taken away first.
+    if (old && cfiOf(view.book, old) !== cfiOf(view.book, saved)) hideMark(old);
+    marks = inBookOrder(view.book, [...marks.filter((m) => m.uuid !== saved.uuid), saved]);
+    showMark(saved);
+  } catch (e) {
+    console.error('Could not save the highlight:', e);
+    say('The highlight could not be saved.');
+  }
+}
+
+async function removeMark(/** @type {any} */ hl) {
+  try {
+    await invoke('delete_highlight', { key: positionKey, uuid: hl.uuid, style: hl.style ?? null });
+    hideMark(hl);
+    marks = marks.filter((m) => m.uuid !== hl.uuid);
+  } catch (e) {
+    console.error('Could not delete the highlight:', e);
+    say('The highlight could not be deleted.');
+  }
+}
+
+/** A new highlight over the selected text. Highlights it overlaps are replaced, as in calibre. */
+async function addMark(/** @type {any} */ a, /** @type {any} */ style, notes = '') {
+  const hl = newHighlight(view, a.index, a.range, style);
+  if (!hl.highlighted_text) return;
+  if (notes) hl.notes = notes;
+  const cfi = cfiOf(view.book, hl);
+  for (const old of marks) {
+    const at = cfiOf(view.book, old);
+    if (cfi && at && overlaps(cfi, at)) await removeMark(old);
+  }
+  await saveMark(hl);
+}
+
+/** Where a range is on screen, in the window's coordinates: its first line, down to its last. */
+function anchorOf(/** @type {Range} */ range) {
+  const frame = range.startContainer.ownerDocument?.defaultView?.frameElement?.getBoundingClientRect();
+  const rects = [...range.getClientRects()].filter((r) => r.width || r.height);
+  const first = rects[0] ?? range.getBoundingClientRect();
+  const last = rects.at(-1) ?? first;
+  const dx = frame?.left ?? 0;
+  const dy = frame?.top ?? 0;
+  return { left: dx + first.left, right: dx + first.right, top: dy + first.top, bottom: dy + last.bottom };
+}
+
+/** After a click or drag in the book: selected text brings up the bar. */
+function checkSelection(/** @type {Document} */ doc, /** @type {number} */ index) {
+  const sel = doc.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+  // A copy, so it stays put once the selection is cleared.
+  const range = sel.getRangeAt(0).cloneRange();
+  const text = range.toString();
+  if (!text.trim()) return;
+  links?.hide();
+  annot = { anchor: anchorOf(range), existing: null, text, index, range };
+}
+
+/** A click on a highlight brings up the bar for it. */
+function clickedMark(/** @type {any} */ e) {
+  const { value, index, range } = e.detail;
+  const hl = marks.find((m) => m.uuid === drawn.get(value));
+  if (!hl || !range) return;
+  // A click that ends a new selection is about the selection.
+  if (!range.startContainer.ownerDocument?.getSelection()?.isCollapsed) return;
+  annot = { anchor: anchorOf(range), existing: hl, text: hl.highlighted_text ?? '', index, range };
+}
+
+async function closeAnnot(clearSelection = false, refocus = true) {
+  const a = annot;
+  annot = null;
+  if (clearSelection) a?.range.startContainer.ownerDocument?.getSelection()?.removeAllRanges();
+  if (!refocus) return;
+  await tick();
+  readingEl?.focus();
+}
+
+async function pickStyle(/** @type {any} */ style) {
+  const a = annot;
+  if (!a || !view) return;
+  rememberStyle(style);
+  closeAnnot(true);
+  if (a.existing) await saveMark({ ...a.existing, style });
+  else await addMark(a, style);
+}
+
+async function saveNote(/** @type {string} */ notes) {
+  const a = annot;
+  if (!a || !view) return;
+  closeAnnot(true);
+  if (a.existing) await saveMark({ ...a.existing, notes });
+  else if (notes) await addMark(a, lastStyle(), notes);
+}
+
+async function deleteAnnot() {
+  const a = annot;
+  closeAnnot(true);
+  if (a?.existing) await removeMark(a.existing);
+}
+
+function openMarks() {
+  if (!view || pickerOpen || outside) return;
+  panelOpen = false;
+  tocOpen = false;
+  annot = null;
+  marksOpen = true;
+}
+
+async function closeMarks() {
+  marksOpen = false;
+  await tick();
+  readingEl?.focus();
+}
+
+async function pickMark(/** @type {any} */ hl) {
+  marksOpen = false;
+  const cfi = cfiOf(view.book, hl);
+  if (cfi) await followLink(cfi);
+  else say("That highlight's place isn't in this copy of the book.");
+  readingEl?.focus();
+}
+
+// Highlights are drawn in darker colours on a dark page.
+let drawnDark = false;
+$effect(() => {
+  const dark = isDark();
+  if (dark === drawnDark) return;
+  drawnDark = dark;
+  if (view?.book) for (const hl of marks) showMark(hl);
+});
 
 const IDLE_MS = 2500;
 let pointerIdle = $state(false);
@@ -1599,6 +1794,7 @@ function onPointerMove(/** @type {MouseEvent} */ e) {
 function openPicker() {
   if (panelOpen) panelOpen = false;
   tocOpen = false;
+  marksOpen = false;
   pickerError = '';
   pickerOpen = true;
 }
@@ -1647,6 +1843,10 @@ async function browseDisk() {
 /** Lets go of the book being shown, ready for another. */
 function closeView() {
   links?.hide();
+  annot = null;
+  marksOpen = false;
+  marks = [];
+  drawn.clear();
   view?.close();
   view?.remove();
   view = undefined;
@@ -1699,6 +1899,7 @@ async function showBook() {
   const book = await new EPUB(makeLoader(opened.entries)).init();
   title = opened.book_title || titleOf(book.metadata) || opened.file_name;
   bookUuid = opened.book_uuid ?? '';
+  bookLanguage = [].concat(book.metadata?.language ?? [])[0] ?? '';
   appWindow.setTitle(title).catch(() => {});
   // A library book is known by calibre's own uuid for it. Any other file keeps the old key.
   const legacyKey = keyFor(book, opened.path);
@@ -1739,6 +1940,15 @@ async function showBook() {
     e.preventDefault();
     askOutside(e.detail.href_);
   });
+  view.addEventListener('draw-annotation', (/** @type {any} */ e) => {
+    const hl = marks.find((m) => m.uuid === drawn.get(e.detail.annotation.value));
+    if (hl) drawHighlight(e.detail.draw, hl.style, isDark());
+  });
+  // A chapter has come in: its highlights are drawn on it.
+  view.addEventListener('create-overlay', (/** @type {any} */ e) => {
+    for (const hl of marks) if (sectionOf(view.book, hl) === e.detail.index) showMark(hl);
+  });
+  view.addEventListener('show-annotation', clickedMark);
   view.addEventListener('load', (/** @type {any} */ e) => {
     const doc = e.detail.doc;
     // Each page of the book is its own document, so the right-click menu is stopped in each.
@@ -1755,6 +1965,9 @@ async function showBook() {
     doc.addEventListener('wheel', onWheel, { passive: false });
     doc.addEventListener('mousemove', onPointerMove);
     doc.addEventListener('mousedown', onPointerMove);
+    // Pressing anywhere in the book puts the bar away. Letting go may bring it back for new text.
+    doc.addEventListener('pointerdown', () => annot && closeAnnot(false, false));
+    doc.addEventListener('pointerup', () => setTimeout(() => checkSelection(doc, e.detail.index)));
     links?.attach(doc, e.detail.index);
     watchChapter(doc);
     // This chapter's text size is known now, which can change whether two columns fit.
@@ -1773,6 +1986,8 @@ async function showBook() {
     }
 
     if (ready && cfi && twoUp() && !holdSaves) savePositionSoon(cfi, fraction ?? 0);
+    // The text under the bar has moved.
+    if (annot && !changingChapter) closeAnnot();
   });
   readingEl.append(view);
   await view.open(book);
@@ -1790,6 +2005,7 @@ async function showBook() {
   applyLayout();
   ready = true;
   settle();
+  loadMarks();
 }
 
 onMount(() => {
@@ -1842,6 +2058,13 @@ onMount(() => {
 });
 </script>
 
+<svelte:window
+  onpointerdown={(e) => {
+    if (annot && !(e.target instanceof Element && e.target.closest('.annotator'))) closeAnnot();
+  }}
+  onresize={() => annot && closeAnnot()}
+/>
+
 <div class="frame" data-theme={settings.theme} style:--reader-page={theme().page} style:--reader-text={theme().text}>
   {#if !fullscreen}<TopBar {title} />{/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -1863,6 +2086,9 @@ onMount(() => {
         onClose={closePicker}
       />
     {/if}
+    {#if marksOpen}
+      <HighlightsPanel highlights={marks} dark={isDark()} place={marksPlace} onPick={pickMark} onDelete={removeMark} onClose={closeMarks} />
+    {/if}
     {#if tocOpen}
       <ReaderToc toc={tocItems} current={tocCurrent} currentPath={tocPath} source={tocSource} onPick={pickToc} onClose={closeToc} />
     {/if}
@@ -1882,6 +2108,23 @@ onMount(() => {
       <div class="notice">{notice}</div>
     {/if}
     <LinkPreview bind:this={links} getBook={() => view?.book} onJump={(href) => followLink(href)} />
+    {#if annot}
+      <Annotator
+        anchor={annot.anchor}
+        existing={annot.existing}
+        text={annot.text}
+        dark={isDark()}
+        language={bookLanguage}
+        onPick={pickStyle}
+        onNote={saveNote}
+        onDelete={deleteAnnot}
+        onClose={() => closeAnnot(true)}
+        onOpenLink={(/** @type {string} */ url) => {
+          closeAnnot();
+          askOutside(url);
+        }}
+      />
+    {/if}
     {#if pointerIdle}<div class="idle-cover"></div>{/if}
     {#if outside}
       <div class="ask" role="dialog" aria-label="Open link">

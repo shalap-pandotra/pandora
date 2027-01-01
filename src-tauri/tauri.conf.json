@@ -31,7 +31,7 @@
         "img-src": "'self' asset: http://asset.localhost blob: data: bookedit: http://bookedit.localhost",
         "font-src": "'self' data: blob: bookedit: http://bookedit.localhost",
         "media-src": "blob:",
-        "connect-src": "ipc: http://ipc.localhost book: http://book.localhost",
+        "connect-src": "ipc: http://ipc.localhost book: http://book.localhost https://en.wiktionary.org",
         "frame-src": "blob:",
         "object-src": "'none'",
         "base-uri": "'self' bookedit: http://bookedit.localhost",

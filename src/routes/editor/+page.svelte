@@ -2,7 +2,7 @@
 import '../../lib/theme.css';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { onMount } from 'svelte';
+import { onMount, tick } from 'svelte';
 import TopBar from '../../lib/TopBar.svelte';
 import TocEditor from '../../lib/TocEditor.svelte';
 import { blockMenus } from '../../lib/pagePolish.js';
@@ -49,6 +49,18 @@ $effect(() => {
 let cover = $state(null);
 let coverBusy = $state(false);
 let coverError = $state('');
+/** The OPF's path, which can't be renamed or deleted. */
+let opfPath = '';
+/** A small menu at the pointer: the file list's right-click menu, or its add menu. */
+/** @type {{ x: number, y: number, items: { label: string, action: () => void, disabled?: boolean }[] } | null} */
+let menu = $state(null);
+/** The file being renamed in the file list, and the name typed so far. */
+let renaming = $state('');
+let renameValue = $state('');
+/** The file waiting on the delete question, and the files that link to it. */
+/** @type {{ name: string, links: string[] } | null} */
+let deleting = $state(null);
+let fileBusy = $state(false);
 /** Whether the TOC editor is showing in place of the code. */
 let tocOpen = $state(false);
 let fileError = $state('');
@@ -71,6 +83,11 @@ let renderSeq = 0;
 let pendingFragment = '';
 
 let changedCount = $derived(Object.values(changed).filter(Boolean).length);
+
+$effect(() => {
+  if (!current) return;
+  tick().then(() => document.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+});
 
 const GROUPS = [
   { label: 'Text', test: (/** @type {Entry} */ e) => e.kind === 'text' },
@@ -163,6 +180,19 @@ function makeState(/** @type {string} */ name, /** @type {string} */ text) {
   });
 }
 
+/**
+ * Reads a file into the editor: its text as the editor has it, and as the saved book has it,
+ * which is what says whether it has unsaved changes.
+ */
+async function loadState(/** @type {string} */ name) {
+  const [text, saved] = /** @type {[string, string]} */ (
+    await Promise.all([invoke('editor_read', { name }), invoke('editor_saved', { name })])
+  );
+  originals.set(name, saved);
+  states.set(name, makeState(name, text));
+  if (text !== saved) changed[name] = true;
+}
+
 /** Opens a file: text in the editor, and a page or picture in the preview. */
 async function openFile(/** @type {string} */ name, fragment = '') {
   const entry = entryOf(name);
@@ -174,9 +204,7 @@ async function openFile(/** @type {string} */ name, fragment = '') {
   if (entry.editable) {
     if (!states.has(name)) {
       try {
-        const text = /** @type {string} */ (await invoke('editor_read', { name }));
-        originals.set(name, text);
-        states.set(name, makeState(name, text));
+        await loadState(name);
       } catch (e) {
         fileError = String(e);
         return;
@@ -332,11 +360,7 @@ function previewTarget(/** @type {string} */ target) {
 /** Puts a tool's changed files into the editor as edits, opening the ones not opened yet. */
 async function applyEdits(/** @type {[string, string][]} */ changes) {
   for (const [name, text] of changes) {
-    if (!states.has(name)) {
-      const original = /** @type {string} */ (await invoke('editor_read', { name }));
-      originals.set(name, original);
-      states.set(name, makeState(name, original));
-    }
+    if (!states.has(name)) await loadState(name);
     replaceText(name, text);
   }
 }
@@ -399,6 +423,186 @@ async function setCover(/** @type {'library' | 'file' | 'current'} */ source) {
   } finally {
     coverBusy = false;
   }
+}
+
+// ---- File management
+
+/** Files that hold the book together, which can't be renamed or deleted. */
+const isProtected = (/** @type {string} */ name) => name === 'mimetype' || name.startsWith('META-INF/') || name === opfPath;
+
+function fileMenu(/** @type {MouseEvent} */ e, /** @type {string} */ name) {
+  e.preventDefault();
+  const locked = isProtected(name);
+  menu = {
+    x: e.clientX,
+    y: e.clientY,
+    items: [
+      { label: 'Rename', action: () => startRename(name), disabled: locked },
+      { label: 'Delete', action: () => askDelete(name), disabled: locked },
+    ],
+  };
+}
+
+function addMenu(/** @type {MouseEvent} */ e) {
+  const box = /** @type {HTMLElement} */ (e.currentTarget).getBoundingClientRect();
+  menu = {
+    x: box.left,
+    y: box.bottom + 4,
+    items: [
+      { label: 'New page', action: () => addFile('page') },
+      { label: 'New stylesheet', action: () => addFile('style') },
+      { label: 'Add files from disk…', action: () => addFile('file') },
+    ],
+  };
+}
+
+function runMenu(/** @type {() => void} */ action) {
+  menu = null;
+  action();
+}
+
+async function startRename(/** @type {string} */ name) {
+  renaming = name;
+  renameValue = baseName(name);
+  await tick();
+  const input = /** @type {HTMLInputElement | null} */ (document.querySelector('.rename'));
+  input?.focus();
+  // The name is selected without its extension, which has to stay.
+  const dot = renameValue.lastIndexOf('.');
+  input?.setSelectionRange(0, dot > 0 ? dot : renameValue.length);
+}
+
+async function commitRename() {
+  const name = renaming;
+  if (!name) return;
+  if (renameValue.trim() === baseName(name)) {
+    renaming = '';
+    return;
+  }
+  fileBusy = true;
+  try {
+    await flushStages();
+    const result = /** @type {any} */ (await invoke('editor_file_rename', { name, newName: renameValue.trim() }));
+    renaming = '';
+    await afterFileChange(result, { renamed: [name, result.path] });
+    status = `Renamed to ${baseName(result.path)}. Links to it were updated.`;
+    statusIsError = false;
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+  } finally {
+    fileBusy = false;
+  }
+}
+
+async function askDelete(/** @type {string} */ name) {
+  try {
+    await flushStages();
+    const links = /** @type {string[]} */ (await invoke('editor_file_links', { name }));
+    deleting = { name, links };
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+  }
+}
+
+async function confirmDelete() {
+  if (!deleting) return;
+  const { name } = deleting;
+  fileBusy = true;
+  try {
+    const result = /** @type {any} */ (await invoke('editor_file_delete', { name }));
+    deleting = null;
+    await afterFileChange(result, { deleted: name });
+    status = `Deleted ${baseName(name)}.`;
+    statusIsError = false;
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+  } finally {
+    fileBusy = false;
+  }
+}
+
+/** Adds a blank page (after the page shown), an empty stylesheet, or files from disk. */
+async function addFile(/** @type {'page' | 'style' | 'file'} */ kind) {
+  /** @type {(string | null)[]} */
+  let paths = [null];
+  if (kind === 'file') {
+    const chosen = await openFileDialog({ multiple: true, directory: false });
+    if (!chosen) return;
+    paths = Array.isArray(chosen) ? chosen : [chosen];
+  }
+  fileBusy = true;
+  try {
+    await flushStages();
+    const after = entryOf(previewName)?.spine != null ? previewName : null;
+    /** @type {any} */
+    let last = null;
+    for (const path of paths) {
+      last = await invoke('editor_file_add', { kind, path, after });
+      await afterFileChange(last, {});
+    }
+    if (last) {
+      changed[last.path] = true;
+      openFile(last.path);
+      status = paths.length > 1 ? `Added ${paths.length} files.` : `Added ${baseName(last.path)}.`;
+      statusIsError = false;
+    }
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+  } finally {
+    fileBusy = false;
+  }
+}
+
+/** Forgets everything the editor held for a file that is gone or has a new name. */
+function forgetFile(/** @type {string} */ name) {
+  clearTimeout(stageTimers.get(name));
+  stageTimers.delete(name);
+  states.delete(name);
+  originals.delete(name);
+  delete changed[name];
+}
+
+/**
+ * Brings the editor up to date after a file was added, renamed or deleted: the file list, the
+ * tabs, the preview, and the other files the operation changed. Those were changed in the book
+ * already; files open in the editor also get the change as an edit, and the rest are marked.
+ */
+async function afterFileChange(/** @type {any} */ result, /** @type {{ renamed?: string[], deleted?: string }} */ op) {
+  let reopen = '';
+  if (op.renamed) {
+    const [old, moved] = op.renamed;
+    const at = tabs.indexOf(old);
+    if (current === old) {
+      reopen = moved;
+      current = '';
+    }
+    forgetFile(old);
+    if (at >= 0) tabs[at] = moved;
+    changed[moved] = true;
+    if (previewName === old) previewName = moved;
+  }
+  if (op.deleted) {
+    const gone = op.deleted;
+    if (tabs.includes(gone)) closeTab(gone);
+    forgetFile(gone);
+    if (previewName === gone) {
+      previewName = '';
+      if (frame) frame.srcdoc = '';
+    }
+  }
+  const book = /** @type {any} */ (await invoke('editor_load'));
+  entries = book.entries;
+  for (const [name, text] of result.changes) {
+    if (op.renamed && name === op.renamed[1]) continue;
+    if (states.has(name)) replaceText(name, text);
+    else changed[name] = true;
+  }
+  if (reopen) await openFile(reopen);
+  else if (previewName) renderPreview();
 }
 
 // ---- Saving
@@ -594,6 +798,7 @@ onMount(() => {
     .then((/** @type {any} */ book) => {
       title = book.title;
       entries = book.entries;
+      opfPath = book.opf ?? '';
       appWindow.setTitle(`Editing ${book.title}`).catch(() => {});
       const first = ordered(book.entries.filter((/** @type {Entry} */ e) => e.kind === 'text'))[0];
       if (first) openFile(first.name);
@@ -609,6 +814,10 @@ onMount(() => {
       if (current) closeTab(current);
     } else if (e.key === 'Escape' && closing) {
       closing = false;
+    } else if (e.key === 'Escape' && menu) {
+      menu = null;
+    } else if (e.key === 'Escape' && deleting && !fileBusy) {
+      deleting = null;
     } else if (e.key === 'Escape' && cover && !coverBusy) {
       cover = null;
     } else if (e.key === 'Escape' && tocOpen) {
@@ -639,7 +848,7 @@ onMount(() => {
 <div class="frame">
   <TopBar title={`${changedCount ? '• ' : ''}Editing ${title}`} />
   <!-- While the unsaved-changes question is up, nothing behind it can be reached, by mouse or Tab. -->
-  <div class="toolbar" inert={closing || !!cover}>
+  <div class="toolbar" inert={closing || !!cover || !!deleting}>
     <button class="zen-btn tool" disabled={!changedCount || saving} onclick={save}>Save</button>
     <span class="hint">Ctrl+S</span>
     <span class="divider"></span>
@@ -654,21 +863,65 @@ onMount(() => {
   {#if loadError}
     <div class="message">{loadError}</div>
   {:else}
-    <div class="body" inert={closing || !!cover}>
+    <div class="body" inert={closing || !!cover || !!deleting}>
       <nav class="files" aria-label="Files in the book">
+        <div class="files-head">
+          <span>Files</span>
+          <button class="add" title="Add a file" aria-label="Add a file" disabled={fileBusy} onclick={addMenu}>+</button>
+        </div>
         {#each groups as group}
           <h2>{group.label}</h2>
-          {#each group.items as entry}
-            <button class="file" class:on={entry.name === current} class:muted={!entry.editable && entry.kind !== 'image'} title={entry.name} onclick={() => openFile(entry.name)}>
-              <span class="file-name">{baseName(entry.name)}</span>
-              {#if changed[entry.name]}<span class="dot" title="Not saved" aria-label="Not saved"></span>{/if}
-            </button>
+          {#each group.items as entry (entry.name)}
+            {#if renaming === entry.name}
+              <input
+                class="rename"
+                bind:value={renameValue}
+                aria-label="New name for {baseName(entry.name)}"
+                disabled={fileBusy}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') commitRename();
+                  else if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    renaming = '';
+                  }
+                }}
+                onblur={() => renaming === entry.name && !fileBusy && commitRename()}
+              />
+            {:else}
+              <button
+                class="file"
+                class:on={entry.name === current}
+                class:muted={!entry.editable && entry.kind !== 'image'}
+                title={entry.name}
+                onclick={() => openFile(entry.name)}
+                oncontextmenu={(e) => fileMenu(e, entry.name)}
+                onkeydown={(e) => {
+                  if (isProtected(entry.name)) return;
+                  if (e.key === 'F2') startRename(entry.name);
+                  else if (e.key === 'Delete') askDelete(entry.name);
+                }}
+              >
+                <span class="file-name">{baseName(entry.name)}</span>
+                {#if changed[entry.name]}<span class="dot" title="Not saved" aria-label="Not saved"></span>{/if}
+              </button>
+            {/if}
           {/each}
         {/each}
       </nav>
       <div class="code-pane">
         {#if tabs.length}
-          <div class="tabs" role="tablist" aria-label="Open files">
+          <div
+            class="tabs"
+            role="tablist"
+            aria-label="Open files"
+            onwheel={(e) => {
+              // An up or down scroll moves the tabs sideways.
+              if (e.deltaY && !e.deltaX) {
+                e.currentTarget.scrollLeft += e.deltaY;
+                e.preventDefault();
+              }
+            }}
+          >
             {#each tabs as name (name)}
               <div
                 class="tab"
@@ -705,6 +958,34 @@ onMount(() => {
       <div class="preview-pane">
         <iframe bind:this={frame} title="Preview" sandbox="allow-same-origin" onload={onFrameLoad}></iframe>
         {#if previewError}<div class="preview-error">{previewError}</div>{/if}
+      </div>
+    </div>
+  {/if}
+  {#if menu}
+    <!-- A click anywhere else closes the menu. -->
+    <div class="menu-catch" role="presentation" onclick={() => (menu = null)} oncontextmenu={(e) => { e.preventDefault(); menu = null; }}></div>
+    <div class="menu" role="menu" style="left: {menu.x}px; top: {menu.y}px">
+      {#each menu.items as item}
+        <button role="menuitem" disabled={item.disabled} onclick={() => runMenu(item.action)}>{item.label}</button>
+      {/each}
+    </div>
+  {/if}
+  {#if deleting}
+    <div class="backdrop" role="presentation">
+      <div class="confirm" role="dialog" aria-modal="true" aria-label="Delete file">
+        <p>Delete <strong>{baseName(deleting.name)}</strong>?</p>
+        {#if deleting.links.length}
+          <p class="delete-note">
+            {deleting.links.length === 1 ? '1 file links' : `${deleting.links.length} files link`} to it, and
+            {deleting.links.length === 1 ? 'that link' : 'those links'} will break:
+            {deleting.links.slice(0, 6).map(baseName).join(', ')}{deleting.links.length > 6 ? ', …' : ''}.
+          </p>
+        {/if}
+        <p class="delete-note">It comes out of the OPF and the TOC. Nothing is written until you save.</p>
+        <div class="choices">
+          <button class="zen-btn tool primary" disabled={fileBusy} onclick={confirmDelete}>Delete</button>
+          <button class="zen-btn tool" disabled={fileBusy} onclick={() => (deleting = null)}>Cancel</button>
+        </div>
       </div>
     </div>
   {/if}
@@ -781,6 +1062,33 @@ onMount(() => {
   border-right: 1px solid var(--zen-border); background: var(--zen-bg);
   font-family: var(--zen-font-sans);
 }
+.files-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 2px 8px 0 14px; font-size: 12px; font-weight: 500; color: var(--zen-text-muted);
+}
+.add {
+  width: 24px; height: 24px; padding: 0; border: none; border-radius: 2px; background: none;
+  font-size: 18px; line-height: 1; color: var(--zen-text-muted); cursor: pointer;
+}
+.add:hover:not(:disabled) { background: rgba(27, 28, 30, 0.08); color: var(--zen-ink); }
+.rename {
+  display: block; width: calc(100% - 16px); margin: 1px 8px; height: 26px; padding: 0 6px; box-sizing: border-box;
+  border: 1px solid var(--zen-red); border-radius: 2px; background: var(--zen-panel);
+  font-family: var(--zen-font-sans); font-size: 13px; color: var(--zen-ink); outline: none;
+}
+.menu-catch { position: fixed; inset: 0; z-index: 20; }
+.menu {
+  position: fixed; z-index: 21; min-width: 170px; padding: 4px 0;
+  background: var(--zen-panel); border: 1px solid var(--zen-border); border-radius: 2px;
+  box-shadow: 0 8px 24px rgba(27, 28, 30, 0.16); font-family: var(--zen-font-sans);
+}
+.menu button {
+  display: block; width: 100%; padding: 7px 14px; border: none; background: none; text-align: left;
+  font-family: var(--zen-font-sans); font-size: 13px; color: var(--zen-ink); cursor: pointer;
+}
+.menu button:hover:not(:disabled) { background: #F7C7CE; color: var(--zen-red); }
+.menu button:disabled { color: var(--zen-text-faint); cursor: default; }
+.confirm .delete-note { font-size: 13px; color: var(--zen-text-secondary); max-width: 460px; }
 .files h2 {
   margin: 12px 14px 4px; font-size: 11px; font-weight: 500; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--zen-text-faint);
@@ -797,10 +1105,11 @@ onMount(() => {
 .dot { flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--zen-red); }
 .code-pane { position: relative; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--zen-border); background: var(--zen-panel); }
 .tabs {
-  flex: none; display: flex; overflow-x: auto; scrollbar-width: thin;
+  flex: none; display: flex; overflow-x: auto;
   border-bottom: 1px solid var(--zen-border); background: var(--zen-bg);
   font-family: var(--zen-font-sans);
 }
+.tabs::-webkit-scrollbar { height: 0; }
 .tab {
   flex: none; display: flex; align-items: center; gap: 6px;
   height: 32px; padding: 0 6px 0 12px; box-sizing: border-box;

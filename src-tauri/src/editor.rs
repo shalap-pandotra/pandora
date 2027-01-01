@@ -42,10 +42,12 @@ struct Editing {
     bytes: Vec<u8>,
     /// Text files changed since then, by entry name.
     staged: HashMap<String, String>,
-    /// Pictures changed or added since then, by entry name.
-    pictures: HashMap<String, Vec<u8>>,
+    /// Binary files (pictures, fonts) changed or added since then, by entry name.
+    binary: HashMap<String, Vec<u8>>,
     /// Files added since then, which the book file does not have yet.
     added: HashSet<String>,
+    /// Files of the book file deleted or renamed away since then.
+    removed: HashSet<String>,
     /// The library's cover picture for the book, for the cover tool.
     library_cover: Option<PathBuf>,
 }
@@ -105,8 +107,9 @@ pub fn open_window(
             title: title.clone(),
             bytes,
             staged: HashMap::new(),
-            pictures: HashMap::new(),
+            binary: HashMap::new(),
             added: HashSet::new(),
+            removed: HashSet::new(),
             library_cover,
         },
     );
@@ -272,7 +275,7 @@ pub fn load(app: &AppHandle, label: &str) -> Result<EditorBook, String> {
         for i in 0..zip.len() {
             let Ok(entry) = zip.by_index_raw(i) else { continue };
             let Ok(name) = entry.name().map(|n| n.to_string()) else { continue };
-            if name.ends_with('/') {
+            if name.ends_with('/') || book.removed.contains(&name) {
                 continue;
             }
             let (kind, editable) = kind_of(&name);
@@ -282,7 +285,7 @@ pub fn load(app: &AppHandle, label: &str) -> Result<EditorBook, String> {
         added.sort();
         for name in added {
             let (kind, editable) = kind_of(name);
-            let size = book.pictures.get(name).map(|b| b.len()).or_else(|| book.staged.get(name).map(|t| t.len())).unwrap_or(0) as u64;
+            let size = book.binary.get(name).map(|b| b.len()).or_else(|| book.staged.get(name).map(|t| t.len())).unwrap_or(0) as u64;
             entries.push(EditorEntry { spine: spine.get(name).copied(), size, name: name.clone(), kind, editable });
         }
         let file_name = book.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -300,9 +303,27 @@ pub fn read(app: &AppHandle, label: &str, name: &str) -> Result<String, String> 
         if book.added.contains(name) {
             return Ok(String::new());
         }
+        if book.removed.contains(name) {
+            return Err(format!("{name} is not in the book"));
+        }
         let bytes = entry_bytes(&mut archive(&book.bytes)?, name).ok_or_else(|| format!("{name} is not in the book"))?;
         let text = String::from_utf8(bytes).map_err(|_| format!("{name} is not UTF-8 text, so it can't be edited here"))?;
         // A byte order mark would show as a stray character at the start.
+        Ok(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
+    })
+}
+
+/// One text file as it is in the saved book, empty for a file added since. The editor compares
+/// against this to know which files have unsaved changes.
+pub fn saved(app: &AppHandle, label: &str, name: &str) -> Result<String, String> {
+    with_book(app, label, |book| {
+        if book.added.contains(name) && !book.removed.contains(name) {
+            return Ok(String::new());
+        }
+        let Some(bytes) = entry_bytes(&mut archive(&book.bytes)?, name) else {
+            return Ok(String::new());
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         Ok(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
     })
 }
@@ -332,24 +353,31 @@ pub fn beautify_all(app: &AppHandle, label: &str) -> Result<Vec<(String, String)
     let files: Vec<(String, String)> = with_book(app, label, |book| {
         let mut zip = archive(&book.bytes)?;
         let mut out = Vec::new();
-        for i in 0..zip.len() {
-            let Ok(name) = zip.by_index_raw(i).and_then(|e| Ok(e.name()?.to_string())) else { continue };
+        for name in all_paths(book, &mut zip) {
             let (kind, editable) = kind_of(&name);
             if !editable || kind == "other" {
                 continue;
             }
-            let text = match book.staged.get(&name) {
-                Some(text) => text.clone(),
-                None => match entry_bytes(&mut zip, &name).map(String::from_utf8) {
-                    Some(Ok(text)) => text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text),
-                    _ => continue,
-                },
-            };
-            out.push((name, text));
+            if let Some(text) = current_text(book, &mut zip, &name) {
+                out.push((name, text));
+            }
         }
         Ok(out)
     })?;
     Ok(files.into_iter().filter_map(|(name, text)| crate::beautify::beautify(&name, &text).map(|tidy| (name, tidy))).collect())
+}
+
+/// Every file in the book as the editor has it: the book file's, less any deleted or renamed
+/// away, and any added since.
+fn all_paths(book: &Editing, zip: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<String> {
+    let mut out: Vec<String> = (0..zip.len())
+        .filter_map(|i| zip.by_index_raw(i).and_then(|e| Ok(e.name()?.to_string())).ok())
+        .filter(|name| !name.ends_with('/') && !book.removed.contains(name))
+        .collect();
+    let mut added: Vec<String> = book.added.iter().filter(|n| !out.contains(n)).cloned().collect();
+    added.sort();
+    out.extend(added);
+    out
 }
 
 /// A text file of the book as the editor has it: with changes not yet saved, and without a byte
@@ -357,6 +385,9 @@ pub fn beautify_all(app: &AppHandle, label: &str) -> Result<Vec<(String, String)
 fn current_text(book: &Editing, zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
     if let Some(text) = book.staged.get(name) {
         return Some(text.clone());
+    }
+    if book.removed.contains(name) || book.added.contains(name) {
+        return None;
     }
     let text = String::from_utf8(entry_bytes(zip, name)?).ok()?;
     Some(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
@@ -475,21 +506,13 @@ pub fn cover_apply(app: &AppHandle, label: &str, source: &str, path: Option<Stri
     with_book(app, label, |book| {
         let zip = RefCell::new(archive(&book.bytes)?);
         let (opf_path, opf) = opf_of(book, &mut zip.borrow_mut())?;
-        let mut paths: HashSet<String> = book.added.clone();
-        {
-            let mut z = zip.borrow_mut();
-            for i in 0..z.len() {
-                if let Ok(name) = z.by_index_raw(i).and_then(|e| Ok(e.name()?.to_string())) {
-                    paths.insert(name);
-                }
-            }
-        }
+        let paths: HashSet<String> = all_paths(book, &mut zip.borrow_mut()).into_iter().collect();
         let plan = crate::cover::plan(
             &opf_path,
             &opf,
             &paths,
             &|name| current_text(book, &mut zip.borrow_mut(), name),
-            &|name| book.pictures.get(name).cloned().or_else(|| entry_bytes(&mut zip.borrow_mut(), name)),
+            &|name| book.binary.get(name).cloned().or_else(|| entry_bytes(&mut zip.borrow_mut(), name)),
             picture,
         )?;
         drop(zip);
@@ -497,9 +520,114 @@ pub fn cover_apply(app: &AppHandle, label: &str, source: &str, path: Option<Stri
             book.added.insert(name.clone());
         }
         for (name, bytes) in plan.pictures {
-            book.pictures.insert(name, bytes);
+            book.binary.insert(name, bytes);
         }
         Ok(plan.texts)
+    })
+}
+
+// ---- File management
+
+/// What the file tools need of the book: every file, and the text of each that can hold links.
+fn files_book(book: &Editing, zip: &mut ZipArchive<Cursor<&[u8]>>) -> Result<crate::files::Book, String> {
+    let (opf_path, _) = opf_of(book, zip)?;
+    let paths: Vec<String> = all_paths(book, zip);
+    let mut texts = HashMap::new();
+    for name in &paths {
+        let ext = name.to_ascii_lowercase().rsplit('.').next().unwrap_or("").to_string();
+        if matches!(ext.as_str(), "xhtml" | "html" | "htm" | "css" | "svg" | "opf" | "ncx" | "xml") {
+            if let Some(text) = current_text(book, zip, name) {
+                texts.insert(name.clone(), text);
+            }
+        }
+    }
+    Ok(crate::files::Book { opf_path, paths: paths.into_iter().collect(), texts })
+}
+
+#[derive(Serialize)]
+pub struct FileChange {
+    /// The file the operation was about, at its new place for a rename or an added file.
+    path: String,
+    /// Text files that changed, with their new text, for the editor to apply as edits.
+    changes: Vec<(String, String)>,
+}
+
+/// Keeps what an operation changed, and gives back the changed text files for the editor.
+fn keep(book: &mut Editing, plan: crate::files::Plan) -> FileChange {
+    for name in &plan.removed {
+        book.added.remove(name);
+        book.staged.remove(name);
+        book.binary.remove(name);
+        book.removed.insert(name.clone());
+    }
+    for name in &plan.added {
+        book.added.insert(name.clone());
+    }
+    for (name, bytes) in plan.binary {
+        book.binary.insert(name, bytes);
+    }
+    for (name, text) in &plan.texts {
+        book.staged.insert(name.clone(), text.clone());
+    }
+    FileChange { path: plan.path, changes: plan.texts }
+}
+
+/// The files that link to a file, the OPF left out, so a delete can say which links will break.
+pub fn file_links(app: &AppHandle, label: &str, name: &str) -> Result<Vec<String>, String> {
+    with_book(app, label, |book| {
+        let mut zip = archive(&book.bytes)?;
+        Ok(crate::files::linked_from(&files_book(book, &mut zip)?, name))
+    })
+}
+
+/// Renames a file in its folder, and every link to it in the book.
+pub fn file_rename(app: &AppHandle, label: &str, name: &str, new_name: &str) -> Result<FileChange, String> {
+    with_book(app, label, |book| {
+        let mut zip = archive(&book.bytes)?;
+        let files = files_book(book, &mut zip)?;
+        let mut plan = crate::files::rename(&files, name, new_name)?;
+        // A picture or font moves with its bytes.
+        if !files.texts.contains_key(name) && plan.path != name {
+            let bytes = book.binary.get(name).cloned().or_else(|| entry_bytes(&mut zip, name)).ok_or_else(|| format!("{name} could not be read"))?;
+            plan.binary.push((plan.path.clone(), bytes));
+        }
+        drop(zip);
+        Ok(keep(book, plan))
+    })
+}
+
+/// Deletes a file, out of the OPF and the TOC.
+pub fn file_delete(app: &AppHandle, label: &str, name: &str) -> Result<FileChange, String> {
+    with_book(app, label, |book| {
+        let mut zip = archive(&book.bytes)?;
+        let files = files_book(book, &mut zip)?;
+        drop(zip);
+        let toc = toc_book(book).ok();
+        let plan = crate::files::delete(&files, name, toc.as_ref())?;
+        Ok(keep(book, plan))
+    })
+}
+
+/// Adds a file: a blank page (`page`, after the page `after`), an empty stylesheet (`style`), or
+/// a file from disk (`file`, at `path`).
+pub fn file_add(app: &AppHandle, label: &str, kind: &str, path: Option<String>, after: Option<String>) -> Result<FileChange, String> {
+    let new = match kind {
+        "page" => crate::files::New::Page { after },
+        "style" => crate::files::New::Stylesheet,
+        "file" => {
+            let path = path.ok_or("No file was chosen")?;
+            let bytes = std::fs::read(&path).map_err(|e| format!("{path} could not be read: {e}"))?;
+            let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".to_string());
+            crate::files::New::File { name, bytes }
+        }
+        _ => return Err("Unknown kind of file".to_string()),
+    };
+    with_book(app, label, |book| {
+        let mut zip = archive(&book.bytes)?;
+        let files = files_book(book, &mut zip)?;
+        drop(zip);
+        let plan = crate::files::add(&files, new)?;
+        Ok(keep(book, plan))
     })
 }
 
@@ -508,10 +636,15 @@ pub fn cover_apply(app: &AppHandle, label: &str, source: &str, path: Option<Stri
 /// library and id, and its new size, so the library's record of the file can be updated.
 pub fn save(app: &AppHandle, label: &str, backups: &Path) -> Result<(Option<(String, i64)>, u64), String> {
     let (path, bytes, changes, book) = with_book(app, label, |book| {
-        let changes = Changes { staged: book.staged.clone(), pictures: book.pictures.clone(), added: book.added.clone() };
+        let changes = Changes {
+            staged: book.staged.clone(),
+            binary: book.binary.clone(),
+            added: book.added.clone(),
+            removed: book.removed.clone(),
+        };
         Ok((book.path.clone(), book.bytes.clone(), changes, book.book.clone()))
     })?;
-    if changes.staged.is_empty() && changes.pictures.is_empty() && changes.added.is_empty() {
+    if changes.staged.is_empty() && changes.binary.is_empty() && changes.added.is_empty() && changes.removed.is_empty() {
         return Ok((book, bytes.len() as u64));
     }
     let new = rebuild(&bytes, &changes)?;
@@ -530,8 +663,9 @@ pub fn save(app: &AppHandle, label: &str, backups: &Path) -> Result<(Option<(Str
         book.bytes = new;
         // Anything typed while the save ran stays staged for the next one.
         book.staged.retain(|name, text| changes.staged.get(name) != Some(text));
-        book.pictures.retain(|name, bytes| changes.pictures.get(name) != Some(bytes));
+        book.binary.retain(|name, bytes| changes.binary.get(name) != Some(bytes));
         book.added.retain(|name| !changes.added.contains(name));
+        book.removed.retain(|name| !changes.removed.contains(name));
         Ok(())
     })?;
     Ok((book, size))
@@ -540,8 +674,9 @@ pub fn save(app: &AppHandle, label: &str, backups: &Path) -> Result<(Option<(Str
 /// Everything changed in a book since it was opened or last saved.
 struct Changes {
     staged: HashMap<String, String>,
-    pictures: HashMap<String, Vec<u8>>,
+    binary: HashMap<String, Vec<u8>>,
     added: HashSet<String>,
+    removed: HashSet<String>,
 }
 
 /// A copy of the book with the changed files in place of their old versions and the added ones
@@ -553,7 +688,7 @@ fn rebuild(bytes: &[u8], changes: &Changes) -> Result<Vec<u8>, String> {
     // Pictures are compressed already, so they are stored as they are.
     let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let write = |zout: &mut zip::ZipWriter<Cursor<Vec<u8>>>, name: &str| -> Result<bool, String> {
-        if let Some(bytes) = changes.pictures.get(name) {
+        if let Some(bytes) = changes.binary.get(name) {
             zout.start_file(name, stored).map_err(|e| e.to_string())?;
             zout.write_all(bytes).map_err(|e| e.to_string())?;
         } else if let Some(text) = changes.staged.get(name) {
@@ -567,6 +702,10 @@ fn rebuild(bytes: &[u8], changes: &Changes) -> Result<Vec<u8>, String> {
     let mut written = HashSet::new();
     for i in 0..zin.len() {
         let name = zin.by_index_raw(i).map_err(|e| e.to_string())?.name().map_err(|e| e.to_string())?.to_string();
+        // A deleted or renamed file is left out, unless a new file now has its name.
+        if changes.removed.contains(&name) && !changes.added.contains(&name) {
+            continue;
+        }
         if !write(&mut zout, &name)? {
             let entry = zin.by_index_raw(i).map_err(|e| e.to_string())?;
             zout.raw_copy_file(entry).map_err(|e| e.to_string())?;
@@ -637,7 +776,10 @@ fn serve(app: &AppHandle, label: &str, name: &str) -> Result<Response<Vec<u8>>, 
     let state = app.state::<EditorState>();
     let books = state.books.lock().unwrap_or_else(PoisonError::into_inner);
     let book = books.get(label).ok_or(StatusCode::NOT_FOUND)?;
-    let data = match book.pictures.get(name).cloned().or_else(|| book.staged.get(name).map(|t| t.clone().into_bytes())) {
+    if book.removed.contains(name) && !book.added.contains(name) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let data = match book.binary.get(name).cloned().or_else(|| book.staged.get(name).map(|t| t.clone().into_bytes())) {
         Some(data) => data,
         None => {
             let mut zip = archive(&book.bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -688,7 +830,8 @@ mod tests {
         let bytes = z.finish().unwrap().into_inner();
         let changes = Changes {
             staged: HashMap::from([("a.xhtml".to_string(), "new".to_string()), ("c.xhtml".to_string(), "added".to_string())]),
-            pictures: HashMap::from([("b.jpg".to_string(), vec![1, 2, 3])]),
+            binary: HashMap::from([("b.jpg".to_string(), vec![1, 2, 3])]),
+            removed: HashSet::new(),
             added: HashSet::from(["c.xhtml".to_string(), "b.jpg".to_string()]),
         };
         let out = rebuild(&bytes, &changes).unwrap();

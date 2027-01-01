@@ -97,6 +97,14 @@ pub fn open_window(app: &AppHandle, path: PathBuf, uuid: Option<String>) -> Resu
     Ok(())
 }
 
+/// The file a reader window shows, and the book's calibre uuid when it came from a library.
+pub fn current(app: &AppHandle, label: &str) -> Option<(PathBuf, Option<String>)> {
+    let state = app.state::<ReaderState>();
+    let path = state.files.lock().unwrap_or_else(PoisonError::into_inner).get(label).cloned()?;
+    let uuid = state.uuids.lock().unwrap_or_else(PoisonError::into_inner).get(label).cloned();
+    Some((path, uuid))
+}
+
 /// The most of a book that is read into memory. A larger file is refused.
 const MAX_BOOK: u64 = 512 * 1024 * 1024;
 
@@ -428,7 +436,7 @@ fn data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 /// not valid JSON is kept as a .bak and reads as empty. A read that fails for any other reason
 /// (a lock held by antivirus or sync software, say) is tried twice more and then reported as an
 /// error, so a busy file is never mistaken for an empty one and written over.
-fn read_json<T: serde::de::DeserializeOwned + Default>(app: &AppHandle, name: &str) -> Result<T, String> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned + Default>(app: &AppHandle, name: &str) -> Result<T, String> {
     let path = data_file(app, name)?;
     let mut tries = 0;
     let bytes = loop {
@@ -455,7 +463,7 @@ fn read_json<T: serde::de::DeserializeOwned + Default>(app: &AppHandle, name: &s
 }
 
 // Written to a temporary file first, so a crash mid-write never leaves a broken file.
-fn write_json<T: Serialize>(app: &AppHandle, name: &str, value: &T) -> Result<(), String> {
+pub(crate) fn write_json<T: Serialize>(app: &AppHandle, name: &str, value: &T) -> Result<(), String> {
     let path = data_file(app, name)?;
     let tmp = path.with_extension("json.tmp");
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;

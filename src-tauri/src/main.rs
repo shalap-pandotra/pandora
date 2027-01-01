@@ -15,6 +15,8 @@ mod editor;
 mod beautify;
 mod toc;
 mod cover;
+mod files;
+mod highlights;
 #[cfg(windows)]
 mod edge;
 
@@ -376,6 +378,26 @@ async fn open_editor(app: tauri::AppHandle, book_id: i64, state: State<'_, AppSt
 }
 
 #[tauri::command]
+async fn editor_file_links(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String) -> Result<Vec<String>, String> {
+    editor::file_links(&app, window.label(), &name)
+}
+
+#[tauri::command]
+async fn editor_file_rename(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String, new_name: String) -> Result<editor::FileChange, String> {
+    editor::file_rename(&app, window.label(), &name, &new_name)
+}
+
+#[tauri::command]
+async fn editor_file_delete(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String) -> Result<editor::FileChange, String> {
+    editor::file_delete(&app, window.label(), &name)
+}
+
+#[tauri::command]
+async fn editor_file_add(app: tauri::AppHandle, window: tauri::WebviewWindow, kind: String, path: Option<String>, after: Option<String>) -> Result<editor::FileChange, String> {
+    editor::file_add(&app, window.label(), &kind, path, after)
+}
+
+#[tauri::command]
 fn editor_cover(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<editor::CoverInfo, String> {
     editor::cover_info(&app, window.label())
 }
@@ -393,6 +415,11 @@ fn editor_load(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<ed
 #[tauri::command]
 fn editor_read(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String) -> Result<String, String> {
     editor::read(&app, window.label(), &name)
+}
+
+#[tauri::command]
+fn editor_saved(app: tauri::AppHandle, window: tauri::WebviewWindow, name: String) -> Result<String, String> {
+    editor::saved(&app, window.label(), &name)
 }
 
 #[tauri::command]
@@ -591,6 +618,22 @@ fn save_reader_position(app: tauri::AppHandle, key: String, position: reader::Po
     reader::set_position(&app, key, position)
 }
 
+/// The highlights of the book in this reader window.
+#[tauri::command(async)]
+fn reader_highlights(app: tauri::AppHandle, window: tauri::WebviewWindow, key: String) -> Result<highlights::Loaded, String> {
+    highlights::list(&app, window.label(), &key)
+}
+
+#[tauri::command(async)]
+fn save_highlight(app: tauri::AppHandle, window: tauri::WebviewWindow, key: String, highlight: serde_json::Value) -> Result<serde_json::Value, String> {
+    highlights::save(&app, window.label(), &key, highlight)
+}
+
+#[tauri::command(async)]
+fn delete_highlight(app: tauri::AppHandle, window: tauri::WebviewWindow, key: String, uuid: String, style: Option<serde_json::Value>) -> Result<(), String> {
+    highlights::remove(&app, window.label(), &key, &uuid, style)
+}
+
 /// Whether this library can be edited. Pandora only writes to database layouts it has been tested
 /// against. Any other library still opens, for browsing and reading.
 #[tauri::command]
@@ -752,6 +795,7 @@ fn main() {
             editor_load,
             editor_read,
             editor_stage,
+            editor_saved,
             editor_save,
             editor_beautify,
             editor_beautify_all,
@@ -760,6 +804,10 @@ fn main() {
             editor_toc_apply,
             editor_cover,
             editor_cover_apply,
+            editor_file_links,
+            editor_file_rename,
+            editor_file_delete,
+            editor_file_add,
             reader_load,
             reader_settings,
             set_reader_settings,
@@ -767,6 +815,9 @@ fn main() {
             reset_reader_book,
             reader_position,
             save_reader_position,
+            reader_highlights,
+            save_highlight,
+            delete_highlight,
             reader_library_books,
             reader_replace,
             reader_revert,

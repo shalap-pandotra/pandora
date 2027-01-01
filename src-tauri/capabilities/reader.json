@@ -29,6 +29,9 @@
     "allow-reset-reader-book",
     "allow-reader-position",
     "allow-save-reader-position",
+    "allow-reader-highlights",
+    "allow-save-highlight",
+    "allow-delete-highlight",
     "allow-reader-library-books"
   ]
 }

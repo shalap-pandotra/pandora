@@ -58,6 +58,7 @@ base64 = "0.23.1"
 zip = { version = "9.0.1", default-features = false, features = ["deflate-flate2"] }
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
+unicode-normalization = "0.1"
 tauri-plugin-single-instance = "2"
 ebook-rs = { path = "../crates/ebook-rs", default-features = false }
 

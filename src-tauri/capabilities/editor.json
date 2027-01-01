@@ -16,6 +16,7 @@
     "allow-editor-load",
     "allow-editor-read",
     "allow-editor-stage",
+    "allow-editor-saved",
     "allow-editor-save",
     "allow-editor-beautify",
     "allow-editor-beautify-all",
@@ -24,6 +25,10 @@
     "allow-editor-toc-apply",
     "allow-editor-cover",
     "allow-editor-cover-apply",
+    "allow-editor-file-links",
+    "allow-editor-file-rename",
+    "allow-editor-file-delete",
+    "allow-editor-file-add",
     "dialog:allow-open"
   ]
 }
