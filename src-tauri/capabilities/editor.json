@@ -21,6 +21,9 @@
     "allow-editor-beautify-all",
     "allow-editor-toc",
     "allow-editor-toc-generate",
-    "allow-editor-toc-apply"
+    "allow-editor-toc-apply",
+    "allow-editor-cover",
+    "allow-editor-cover-apply",
+    "dialog:allow-open"
   ]
 }

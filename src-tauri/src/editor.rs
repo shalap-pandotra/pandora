@@ -5,7 +5,8 @@
 //! on save. Before every save the file as it was is copied to Pandora's own folder, and the newest
 //! few copies of each book are kept.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,6 +42,12 @@ struct Editing {
     bytes: Vec<u8>,
     /// Text files changed since then, by entry name.
     staged: HashMap<String, String>,
+    /// Pictures changed or added since then, by entry name.
+    pictures: HashMap<String, Vec<u8>>,
+    /// Files added since then, which the book file does not have yet.
+    added: HashSet<String>,
+    /// The library's cover picture for the book, for the cover tool.
+    library_cover: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -65,7 +72,13 @@ pub struct EditorBook {
 
 /// Opens an editor window for the EPUB at `path`. A book already open in an editor is brought
 /// to the front instead of opening twice, so two windows can never save over each other.
-pub fn open_window(app: &AppHandle, path: PathBuf, book: Option<(String, i64)>, title: String) -> Result<(), String> {
+pub fn open_window(
+    app: &AppHandle,
+    path: PathBuf,
+    book: Option<(String, i64)>,
+    title: String,
+    library_cover: Option<PathBuf>,
+) -> Result<(), String> {
     let state = app.state::<EditorState>();
     let open_already = state
         .books
@@ -86,7 +99,16 @@ pub fn open_window(app: &AppHandle, path: PathBuf, book: Option<(String, i64)>, 
     let label = format!("editor-{}", state.next_id.fetch_add(1, Ordering::Relaxed) + 1);
     state.books.lock().unwrap_or_else(PoisonError::into_inner).insert(
         label.clone(),
-        Editing { path, book, title: title.clone(), bytes, staged: HashMap::new() },
+        Editing {
+            path,
+            book,
+            title: title.clone(),
+            bytes,
+            staged: HashMap::new(),
+            pictures: HashMap::new(),
+            added: HashSet::new(),
+            library_cover,
+        },
     );
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("editor".into()))
         .title(format!("Editing {title}"))
@@ -235,7 +257,7 @@ pub fn load(app: &AppHandle, label: &str) -> Result<EditorBook, String> {
         // The reading order comes from the OPF's spine, through its manifest.
         let mut spine: HashMap<String, usize> = HashMap::new();
         if let Some(opf) = &opf {
-            let text = entry_bytes(&mut zip, opf).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let text = current_text(book, &mut zip, opf).unwrap_or_default();
             let dir = opf.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
             let hrefs: HashMap<String, String> = tags(&text, "item")
                 .filter_map(|attrs| Some((attr(attrs, "id")?, resolve(dir, &attr(attrs, "href")?))))
@@ -256,6 +278,13 @@ pub fn load(app: &AppHandle, label: &str) -> Result<EditorBook, String> {
             let (kind, editable) = kind_of(&name);
             entries.push(EditorEntry { spine: spine.get(&name).copied(), size: entry.size(), name, kind, editable });
         }
+        let mut added: Vec<&String> = book.added.iter().collect();
+        added.sort();
+        for name in added {
+            let (kind, editable) = kind_of(name);
+            let size = book.pictures.get(name).map(|b| b.len()).or_else(|| book.staged.get(name).map(|t| t.len())).unwrap_or(0) as u64;
+            entries.push(EditorEntry { spine: spine.get(name).copied(), size, name: name.clone(), kind, editable });
+        }
         let file_name = book.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(EditorBook { title: book.title.clone(), file_name, opf, entries })
     })
@@ -266,6 +295,10 @@ pub fn read(app: &AppHandle, label: &str, name: &str) -> Result<String, String> 
     with_book(app, label, |book| {
         if let Some(text) = book.staged.get(name) {
             return Ok(text.clone());
+        }
+        // A file added since the book was opened starts out empty.
+        if book.added.contains(name) {
+            return Ok(String::new());
         }
         let bytes = entry_bytes(&mut archive(&book.bytes)?, name).ok_or_else(|| format!("{name} is not in the book"))?;
         let text = String::from_utf8(bytes).map_err(|_| format!("{name} is not UTF-8 text, so it can't be edited here"))?;
@@ -278,9 +311,13 @@ pub fn read(app: &AppHandle, label: &str, name: &str) -> Result<String, String> 
 /// it is in the book is no longer counted as changed.
 pub fn stage(app: &AppHandle, label: &str, name: String, text: String) -> Result<(), String> {
     with_book(app, label, |book| {
-        let original = entry_bytes(&mut archive(&book.bytes)?, &name).ok_or_else(|| format!("{name} is not in the book"))?;
+        let original = match entry_bytes(&mut archive(&book.bytes)?, &name) {
+            Some(bytes) => bytes,
+            None if book.added.contains(&name) => Vec::new(),
+            None => return Err(format!("{name} is not in the book")),
+        };
         let original = String::from_utf8_lossy(&original);
-        if original.strip_prefix('\u{feff}').unwrap_or(&original) == text {
+        if original.strip_prefix('\u{feff}').unwrap_or(&original) == text && !book.added.contains(&name) {
             book.staged.remove(&name);
         } else {
             book.staged.insert(name, text);
@@ -389,17 +426,95 @@ pub fn toc_apply(app: &AppHandle, label: &str, entries: &[crate::toc::Entry]) ->
     crate::toc::apply(&book, entries)
 }
 
+/// The OPF's path and text, as the editor has it.
+fn opf_of(book: &Editing, zip: &mut ZipArchive<Cursor<&[u8]>>) -> Result<(String, String), String> {
+    let container = entry_bytes(zip, "META-INF/container.xml").unwrap_or_default();
+    let opf = opf_path_of(&String::from_utf8_lossy(&container)).map(|p| resolve("", &p)).ok_or("The book has no OPF")?;
+    let text = current_text(book, zip, &opf).ok_or("The book's OPF could not be read")?;
+    Ok((opf, text))
+}
+
+#[derive(Serialize)]
+pub struct CoverInfo {
+    #[serde(flatten)]
+    found: crate::cover::Info,
+    /// Whether the library has a cover picture for the book.
+    library_cover: bool,
+}
+
+/// Where the book's cover image and page are now.
+pub fn cover_info(app: &AppHandle, label: &str) -> Result<CoverInfo, String> {
+    with_book(app, label, |book| {
+        let zip = RefCell::new(archive(&book.bytes)?);
+        let (opf_path, opf) = opf_of(book, &mut zip.borrow_mut())?;
+        let found = crate::cover::info(&opf_path, &opf, &|name| current_text(book, &mut zip.borrow_mut(), name));
+        Ok(CoverInfo { found, library_cover: book.library_cover.as_ref().is_some_and(|p| p.is_file()) })
+    })
+}
+
+/// Gives the book a cover picture and a cover page showing it. The picture comes from the
+/// library (`library`), a file (`file`, at `path`), or is the one the book has (`current`). New
+/// pictures and files are kept in the editor; the changed text files are given back for the
+/// editor to apply as edits, like the TOC tool's.
+pub fn cover_apply(app: &AppHandle, label: &str, source: &str, path: Option<String>) -> Result<Vec<(String, String)>, String> {
+    let library_cover = with_book(app, label, |book| Ok(book.library_cover.clone()))?;
+    let picture = match source {
+        "current" => None,
+        "library" => {
+            let file = library_cover.ok_or("The library has no cover for this book")?;
+            let bytes = std::fs::read(&file).map_err(|_| "The library's cover could not be read".to_string())?;
+            Some(crate::library::cover_for_library(bytes)?)
+        }
+        "file" => {
+            let file = path.ok_or("No picture was chosen")?;
+            let bytes = std::fs::read(&file).map_err(|e| format!("{file} could not be read: {e}"))?;
+            Some(crate::library::cover_for_library(bytes)?)
+        }
+        _ => return Err("Unknown cover source".to_string()),
+    };
+    with_book(app, label, |book| {
+        let zip = RefCell::new(archive(&book.bytes)?);
+        let (opf_path, opf) = opf_of(book, &mut zip.borrow_mut())?;
+        let mut paths: HashSet<String> = book.added.clone();
+        {
+            let mut z = zip.borrow_mut();
+            for i in 0..z.len() {
+                if let Ok(name) = z.by_index_raw(i).and_then(|e| Ok(e.name()?.to_string())) {
+                    paths.insert(name);
+                }
+            }
+        }
+        let plan = crate::cover::plan(
+            &opf_path,
+            &opf,
+            &paths,
+            &|name| current_text(book, &mut zip.borrow_mut(), name),
+            &|name| book.pictures.get(name).cloned().or_else(|| entry_bytes(&mut zip.borrow_mut(), name)),
+            picture,
+        )?;
+        drop(zip);
+        for name in &plan.new_files {
+            book.added.insert(name.clone());
+        }
+        for (name, bytes) in plan.pictures {
+            book.pictures.insert(name, bytes);
+        }
+        Ok(plan.texts)
+    })
+}
+
 /// Writes every staged change into the book file. The old file is copied to the backups first,
 /// and the new one has to open as an EPUB before it replaces the book. Gives back the book's
 /// library and id, and its new size, so the library's record of the file can be updated.
 pub fn save(app: &AppHandle, label: &str, backups: &Path) -> Result<(Option<(String, i64)>, u64), String> {
-    let (path, bytes, staged, book) = with_book(app, label, |book| {
-        Ok((book.path.clone(), book.bytes.clone(), book.staged.clone(), book.book.clone()))
+    let (path, bytes, changes, book) = with_book(app, label, |book| {
+        let changes = Changes { staged: book.staged.clone(), pictures: book.pictures.clone(), added: book.added.clone() };
+        Ok((book.path.clone(), book.bytes.clone(), changes, book.book.clone()))
     })?;
-    if staged.is_empty() {
+    if changes.staged.is_empty() && changes.pictures.is_empty() && changes.added.is_empty() {
         return Ok((book, bytes.len() as u64));
     }
-    let new = rebuild(&bytes, &staged)?;
+    let new = rebuild(&bytes, &changes)?;
     check_epub(&new)?;
     backup(backups, &path, &bytes)?;
     let mut tmp = path.as_os_str().to_owned();
@@ -414,29 +529,56 @@ pub fn save(app: &AppHandle, label: &str, backups: &Path) -> Result<(Option<(Str
     with_book(app, label, |book| {
         book.bytes = new;
         // Anything typed while the save ran stays staged for the next one.
-        book.staged.retain(|name, text| staged.get(name) != Some(text));
+        book.staged.retain(|name, text| changes.staged.get(name) != Some(text));
+        book.pictures.retain(|name, bytes| changes.pictures.get(name) != Some(bytes));
+        book.added.retain(|name| !changes.added.contains(name));
         Ok(())
     })?;
     Ok((book, size))
 }
 
-/// A copy of the book with the staged files in place of their old versions. Everything else is
-/// copied as it is, untouched, mimetype first as an EPUB needs.
-fn rebuild(bytes: &[u8], staged: &HashMap<String, String>) -> Result<Vec<u8>, String> {
+/// Everything changed in a book since it was opened or last saved.
+struct Changes {
+    staged: HashMap<String, String>,
+    pictures: HashMap<String, Vec<u8>>,
+    added: HashSet<String>,
+}
+
+/// A copy of the book with the changed files in place of their old versions and the added ones
+/// at the end. Everything else is copied as it is, untouched, mimetype first as an EPUB needs.
+fn rebuild(bytes: &[u8], changes: &Changes) -> Result<Vec<u8>, String> {
     let mut zin = archive(bytes)?;
     let mut zout = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    // Pictures are compressed already, so they are stored as they are.
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let write = |zout: &mut zip::ZipWriter<Cursor<Vec<u8>>>, name: &str| -> Result<bool, String> {
+        if let Some(bytes) = changes.pictures.get(name) {
+            zout.start_file(name, stored).map_err(|e| e.to_string())?;
+            zout.write_all(bytes).map_err(|e| e.to_string())?;
+        } else if let Some(text) = changes.staged.get(name) {
+            zout.start_file(name, deflate).map_err(|e| e.to_string())?;
+            zout.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    };
+    let mut written = HashSet::new();
     for i in 0..zin.len() {
         let name = zin.by_index_raw(i).map_err(|e| e.to_string())?.name().map_err(|e| e.to_string())?.to_string();
-        match staged.get(&name) {
-            Some(text) => {
-                zout.start_file(name.as_str(), deflate).map_err(|e| e.to_string())?;
-                zout.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-            }
-            None => {
-                let entry = zin.by_index_raw(i).map_err(|e| e.to_string())?;
-                zout.raw_copy_file(entry).map_err(|e| e.to_string())?;
-            }
+        if !write(&mut zout, &name)? {
+            let entry = zin.by_index_raw(i).map_err(|e| e.to_string())?;
+            zout.raw_copy_file(entry).map_err(|e| e.to_string())?;
+        }
+        written.insert(name);
+    }
+    let mut added: Vec<&String> = changes.added.iter().filter(|n| !written.contains(*n)).collect();
+    added.sort();
+    for name in added {
+        if !write(&mut zout, name)? {
+            // An added text file nothing was typed into yet.
+            zout.start_file(name.as_str(), deflate).map_err(|e| e.to_string())?;
         }
     }
     Ok(zout.finish().map_err(|e| e.to_string())?.into_inner())
@@ -495,8 +637,8 @@ fn serve(app: &AppHandle, label: &str, name: &str) -> Result<Response<Vec<u8>>, 
     let state = app.state::<EditorState>();
     let books = state.books.lock().unwrap_or_else(PoisonError::into_inner);
     let book = books.get(label).ok_or(StatusCode::NOT_FOUND)?;
-    let data = match book.staged.get(name) {
-        Some(text) => text.clone().into_bytes(),
+    let data = match book.pictures.get(name).cloned().or_else(|| book.staged.get(name).map(|t| t.clone().into_bytes())) {
+        Some(data) => data,
         None => {
             let mut zip = archive(&book.bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             entry_bytes(&mut zip, name).ok_or(StatusCode::NOT_FOUND)?
@@ -544,12 +686,19 @@ mod tests {
         z.start_file("b.css", stored).unwrap();
         z.write_all(b"keep").unwrap();
         let bytes = z.finish().unwrap().into_inner();
-        let staged = HashMap::from([("a.xhtml".to_string(), "new".to_string())]);
-        let out = rebuild(&bytes, &staged).unwrap();
+        let changes = Changes {
+            staged: HashMap::from([("a.xhtml".to_string(), "new".to_string()), ("c.xhtml".to_string(), "added".to_string())]),
+            pictures: HashMap::from([("b.jpg".to_string(), vec![1, 2, 3])]),
+            added: HashSet::from(["c.xhtml".to_string(), "b.jpg".to_string()]),
+        };
+        let out = rebuild(&bytes, &changes).unwrap();
         let mut zip = archive(&out).unwrap();
         assert_eq!(zip.by_index(0).unwrap().name().unwrap(), "mimetype");
         assert_eq!(zip.by_index(0).unwrap().compression(), zip::CompressionMethod::Stored);
         assert_eq!(entry_bytes(&mut zip, "a.xhtml").unwrap(), b"new");
         assert_eq!(entry_bytes(&mut zip, "b.css").unwrap(), b"keep");
+        assert_eq!(entry_bytes(&mut zip, "b.jpg").unwrap(), [1, 2, 3]);
+        assert_eq!(entry_bytes(&mut zip, "c.xhtml").unwrap(), b"added");
+        assert_eq!(zip.len(), 5);
     }
 }

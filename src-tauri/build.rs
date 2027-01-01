@@ -33,6 +33,8 @@ fn main() {
         "editor_toc",
         "editor_toc_generate",
         "editor_toc_apply",
+        "editor_cover",
+        "editor_cover_apply",
         "reader_load",
         "reader_settings",
         "set_reader_settings",

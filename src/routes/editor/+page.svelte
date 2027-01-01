@@ -6,6 +6,7 @@ import { onMount } from 'svelte';
 import TopBar from '../../lib/TopBar.svelte';
 import TocEditor from '../../lib/TocEditor.svelte';
 import { blockMenus } from '../../lib/pagePolish.js';
+import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
@@ -43,6 +44,11 @@ let confirmEl = $state();
 $effect(() => {
   if (closing) confirmEl?.querySelector('button')?.focus();
 });
+/** The cover dialog's view of the book's cover, while the dialog is open. */
+/** @type {{ image: string | null, page: string | null, library_cover: boolean } | null} */
+let cover = $state(null);
+let coverBusy = $state(false);
+let coverError = $state('');
 /** Whether the TOC editor is showing in place of the code. */
 let tocOpen = $state(false);
 let fileError = $state('');
@@ -323,19 +329,24 @@ function previewTarget(/** @type {string} */ target) {
   renderPreview();
 }
 
+/** Puts a tool's changed files into the editor as edits, opening the ones not opened yet. */
+async function applyEdits(/** @type {[string, string][]} */ changes) {
+  for (const [name, text] of changes) {
+    if (!states.has(name)) {
+      const original = /** @type {string} */ (await invoke('editor_read', { name }));
+      originals.set(name, original);
+      states.set(name, makeState(name, original));
+    }
+    replaceText(name, text);
+  }
+}
+
 /** Writes a TOC into the book's files as edits: the NCX, the nav, and pages that need an id. */
 async function applyToc(/** @type {any[]} */ entries) {
   try {
     await flushStages();
     const changes = /** @type {[string, string][]} */ (await invoke('editor_toc_apply', { entries }));
-    for (const [name, text] of changes) {
-      if (!states.has(name)) {
-        const original = /** @type {string} */ (await invoke('editor_read', { name }));
-        originals.set(name, original);
-        states.set(name, makeState(name, original));
-      }
-      replaceText(name, text);
-    }
+    await applyEdits(changes);
     status = `TOC applied to ${changes.length} ${changes.length === 1 ? 'file' : 'files'}`;
     statusIsError = false;
     return true;
@@ -343,6 +354,50 @@ async function applyToc(/** @type {any[]} */ entries) {
     status = String(e);
     statusIsError = true;
     return false;
+  }
+}
+
+// ---- Cover
+
+async function openCover() {
+  coverError = '';
+  try {
+    await flushStages();
+    cover = /** @type {any} */ (await invoke('editor_cover'));
+  } catch (e) {
+    status = String(e);
+    statusIsError = true;
+  }
+}
+
+/**
+ * Gives the book a cover: the library's picture, one chosen from disk, or the one it has, with a
+ * cover page showing it first in the book. New files appear in the file list; changed text files
+ * go in as edits, so nothing is written until the book is saved.
+ */
+async function setCover(/** @type {'library' | 'file' | 'current'} */ source) {
+  let path = null;
+  if (source === 'file') {
+    path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'] }] });
+    if (!path) return;
+  }
+  coverBusy = true;
+  coverError = '';
+  try {
+    await flushStages();
+    const changes = /** @type {[string, string][]} */ (await invoke('editor_cover_apply', { source, path }));
+    const book = /** @type {any} */ (await invoke('editor_load'));
+    entries = book.entries;
+    await applyEdits(changes);
+    const page = changes.map(([name]) => name).find((name) => entryOf(name)?.kind === 'text');
+    if (page) previewTarget(page);
+    status = 'Cover set. Save the book to keep it.';
+    statusIsError = false;
+    cover = null;
+  } catch (e) {
+    coverError = String(e);
+  } finally {
+    coverBusy = false;
   }
 }
 
@@ -554,6 +609,8 @@ onMount(() => {
       if (current) closeTab(current);
     } else if (e.key === 'Escape' && closing) {
       closing = false;
+    } else if (e.key === 'Escape' && cover && !coverBusy) {
+      cover = null;
     } else if (e.key === 'Escape' && tocOpen) {
       tocOpen = false;
     }
@@ -582,7 +639,7 @@ onMount(() => {
 <div class="frame">
   <TopBar title={`${changedCount ? '• ' : ''}Editing ${title}`} />
   <!-- While the unsaved-changes question is up, nothing behind it can be reached, by mouse or Tab. -->
-  <div class="toolbar" inert={closing}>
+  <div class="toolbar" inert={closing || !!cover}>
     <button class="zen-btn tool" disabled={!changedCount || saving} onclick={save}>Save</button>
     <span class="hint">Ctrl+S</span>
     <span class="divider"></span>
@@ -590,13 +647,14 @@ onMount(() => {
     <button class="zen-btn tool" disabled={!entries.length} onclick={beautifyAll}>Beautify all</button>
     <span class="divider"></span>
     <button class="zen-btn tool" class:active={tocOpen} disabled={!entries.length} onclick={toggleToc}>TOC</button>
+    <button class="zen-btn tool" class:active={!!cover} disabled={!entries.length} onclick={openCover}>Cover</button>
     <span class="status" class:error={statusIsError}>{status || (changedCount ? `${changedCount} unsaved ${changedCount === 1 ? 'file' : 'files'}` : '')}</span>
     <span class="where">{current}</span>
   </div>
   {#if loadError}
     <div class="message">{loadError}</div>
   {:else}
-    <div class="body" inert={closing}>
+    <div class="body" inert={closing || !!cover}>
       <nav class="files" aria-label="Files in the book">
         {#each groups as group}
           <h2>{group.label}</h2>
@@ -647,6 +705,36 @@ onMount(() => {
       <div class="preview-pane">
         <iframe bind:this={frame} title="Preview" sandbox="allow-same-origin" onload={onFrameLoad}></iframe>
         {#if previewError}<div class="preview-error">{previewError}</div>{/if}
+      </div>
+    </div>
+  {/if}
+  {#if cover}
+    <div class="backdrop" role="presentation">
+      <div class="confirm cover-dialog" role="dialog" aria-modal="true" aria-label="Cover">
+        <h2>Cover</h2>
+        <div class="cover-now">
+          {#if cover.image}
+            <img src={urlOf(cover.image)} alt="The book's cover" />
+          {:else}
+            <div class="no-cover">No cover image</div>
+          {/if}
+          <div class="cover-text">
+            <p>{cover.image ? `Picture: ${baseName(cover.image)}` : 'This book has no cover picture yet.'}</p>
+            <p>{cover.page ? `Cover page: ${baseName(cover.page)}` : 'This book has no cover page yet.'}</p>
+            <p class="cover-note">Setting a cover gives the book a picture and a cover page showing it, first in the book. An old cover page is rewritten.</p>
+          </div>
+        </div>
+        {#if coverError}<p class="cover-error">{coverError}</p>{/if}
+        <div class="choices">
+          {#if cover.library_cover}
+            <button class="zen-btn tool primary" disabled={coverBusy} onclick={() => setCover('library')}>Use library cover</button>
+          {/if}
+          <button class="zen-btn tool" class:primary={!cover.library_cover} disabled={coverBusy} onclick={() => setCover('file')}>Choose picture…</button>
+          {#if cover.image}
+            <button class="zen-btn tool" disabled={coverBusy} onclick={() => setCover('current')}>Rebuild page from this picture</button>
+          {/if}
+          <button class="zen-btn tool" disabled={coverBusy} onclick={() => (cover = null)}>Cancel</button>
+        </div>
       </div>
     </div>
   {/if}
@@ -754,5 +842,13 @@ iframe { width: 100%; height: 100%; border: none; display: block; background: wh
   font-family: var(--zen-font-sans);
 }
 .confirm p { margin: 0 0 14px; font-size: 14px; color: var(--zen-ink); }
+.cover-dialog { width: 560px; }
+.cover-dialog h2 { margin: 0 0 14px; font-size: 16px; font-weight: 500; color: var(--zen-ink); }
+.cover-now { display: flex; gap: 18px; margin-bottom: 16px; }
+.cover-now img, .no-cover { flex: none; width: 120px; height: 180px; object-fit: contain; background: #F0F0EC; border: 1px solid var(--zen-border); }
+.no-cover { display: grid; place-items: center; font-size: 12px; color: var(--zen-text-faint); text-align: center; }
+.cover-text p { margin: 0 0 8px; font-size: 13px; color: var(--zen-text-secondary); }
+.cover-text .cover-note { margin-top: 12px; font-size: 12px; color: var(--zen-text-faint); }
+.confirm .cover-error { margin: 0 0 12px; font-size: 12px; color: var(--zen-red); }
 .choices { display: flex; gap: 8px; }
 </style>

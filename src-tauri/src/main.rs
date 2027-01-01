@@ -14,6 +14,7 @@ mod book_cache;
 mod editor;
 mod beautify;
 mod toc;
+mod cover;
 #[cfg(windows)]
 mod edge;
 
@@ -365,10 +366,23 @@ async fn open_editor(app: tauri::AppHandle, book_id: i64, state: State<'_, AppSt
     if !path.is_file() {
         return Err("The book's file is missing from the library folder".to_string());
     }
-    let title: String = with_conn(&state, |conn| {
-        conn.query_row("SELECT title FROM books WHERE id = ?1", [book_id], |r| r.get(0)).map_err(|e| e.to_string())
+    let (title, folder): (String, String) = with_conn(&state, |conn| {
+        conn.query_row("SELECT title, path FROM books WHERE id = ?1", [book_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())
     })?;
-    editor::open_window(&app, path, Some((library, book_id)), title)
+    // The library's cover for the book, which the editor's cover tool can put into it.
+    let cover = std::path::Path::new(&library).join(folder).join("cover.jpg");
+    editor::open_window(&app, path, Some((library, book_id)), title, Some(cover))
+}
+
+#[tauri::command]
+fn editor_cover(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<editor::CoverInfo, String> {
+    editor::cover_info(&app, window.label())
+}
+
+#[tauri::command]
+async fn editor_cover_apply(app: tauri::AppHandle, window: tauri::WebviewWindow, source: String, path: Option<String>) -> Result<Vec<(String, String)>, String> {
+    editor::cover_apply(&app, window.label(), &source, path)
 }
 
 #[tauri::command]
@@ -744,6 +758,8 @@ fn main() {
             editor_toc,
             editor_toc_generate,
             editor_toc_apply,
+            editor_cover,
+            editor_cover_apply,
             reader_load,
             reader_settings,
             set_reader_settings,
