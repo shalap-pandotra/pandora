@@ -98,12 +98,59 @@ function fill(/** @type {any} */ rects, /** @type {any} */ { color, dark }) {
   return g;
 }
 
+/** The colour of the * that marks a highlight with a note. */
+const PIN_COLOR = { light: '#E4022B', dark: '#FF6B81' };
+
+/** The first line of a highlight on screen, where its note marker goes. */
+export function firstLine(/** @type {ArrayLike<DOMRect>} */ rects) {
+  return Array.from(rects).find((r) => r.width > 0 && r.height > 0) ?? null;
+}
+
+/**
+ * Where a note marker goes: just off the first line's top left, raised into the gap above the line.
+ * A line that starts at the page's left edge has no room there, so its marker sits above its first
+ * letter instead. `box` is where the pointer finds it.
+ */
+export function pinSpot(/** @type {DOMRect} */ line) {
+  const outside = line.left >= 10;
+  const x = outside ? line.left - 1 : line.left + 1;
+  return {
+    x,
+    y: line.top + 5,
+    anchor: outside ? 'end' : 'start',
+    box: { left: outside ? x - 9 : x - 2, right: outside ? x + 2 : x + 9, top: line.top - 9, bottom: line.top + 6 },
+  };
+}
+
+/** Wraps a draw function so a highlight with a note also gets a * at its top left corner. */
+function withPin(/** @type {Function} */ shape) {
+  return (/** @type {any} */ rects, /** @type {any} */ opts) => {
+    const drawn = shape(rects, opts);
+    const line = opts.pin && firstLine(rects);
+    if (!line) return drawn;
+    const spot = pinSpot(line);
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    const star = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    star.setAttribute('x', String(spot.x));
+    star.setAttribute('y', String(spot.y));
+    star.setAttribute('text-anchor', spot.anchor);
+    star.setAttribute('fill', opts.pin);
+    star.setAttribute('font-size', '15');
+    star.setAttribute('font-weight', '700');
+    star.setAttribute('font-family', 'sans-serif');
+    star.textContent = '*';
+    g.append(drawn, star);
+    return g;
+  };
+}
+
 /** Draws a highlight with foliate's draw() from its 'draw-annotation' event. */
-export function drawHighlight(/** @type {Function} */ draw, /** @type {any} */ style, /** @type {boolean} */ dark) {
+export function drawHighlight(/** @type {Function} */ draw, /** @type {any} */ style, /** @type {boolean} */ dark, hasNote = false) {
   const look = lookOf(style, dark);
-  if (look.fill) return draw(fill, { color: look.fill, dark });
+  const pin = hasNote ? PIN_COLOR[dark ? 'dark' : 'light'] : null;
+  if (look.fill) return draw(withPin(fill), { color: look.fill, dark, pin });
   const shapes = { under: Overlayer.underline, wavy: Overlayer.squiggly, strike: Overlayer.strikethrough };
-  return draw(shapes[/** @type {'under'} */ (look.line)], { color: look.color, width: 2 });
+  return draw(withPin(shapes[/** @type {'under'} */ (look.line)]), { color: look.color, width: 2, pin });
 }
 
 const unwrap = (/** @type {string} */ cfi) => cfi.replace(/^epubcfi\(/, '').replace(/\)$/, '');

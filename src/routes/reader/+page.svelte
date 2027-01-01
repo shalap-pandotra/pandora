@@ -12,7 +12,7 @@ import ReaderToc from '../../lib/ReaderToc.svelte';
 import LinkPreview from '../../lib/LinkPreview.svelte';
 import Annotator from '../../lib/Annotator.svelte';
 import HighlightsPanel from '../../lib/HighlightsPanel.svelte';
-import { cfiOf, sectionOf, newHighlight, overlaps, inBookOrder, drawHighlight, lastStyle, rememberStyle } from '../../lib/highlights.js';
+import { cfiOf, sectionOf, newHighlight, overlaps, inBookOrder, drawHighlight, lastStyle, rememberStyle, firstLine, pinSpot } from '../../lib/highlights.js';
 import { blockMenus } from '../../lib/pagePolish.js';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { EPUB } from '../../lib/foliate/epub.js';
@@ -74,6 +74,10 @@ let bookLanguage = $state('');
 let annot = $state.raw(/** @type {{ anchor: any, existing: any, text: string, index: number, range: Range } | null} */ (null));
 /** foliate's CFI for each highlight drawn, to the highlight's uuid. */
 const drawn = new Map();
+/** Each highlight with a note that is drawn: its uuid, to its chapter's document and its range. */
+const pins = new Map();
+/** The note shown while the pointer rests on its *. */
+let peek = $state.raw(/** @type {{ x: number, y: number, above: boolean, text: string } | null} */ (null));
 
 let inset = $derived.by(() => {
   let { top, right, bottom, left } = settings.padding;
@@ -1397,6 +1401,7 @@ function onWheel(/** @type {WheelEvent} */ e) {
   // A definition or a note scrolls itself.
   if (e.target instanceof Element && e.target.closest('.annotator')) return;
   if (annot) closeAnnot();
+  peek = null;
   // A pinned note stays put, and nothing scrolls under it.
   if (links?.isPinned()) {
     e.preventDefault();
@@ -1600,6 +1605,7 @@ function showMark(/** @type {any} */ hl) {
 }
 
 function hideMark(/** @type {any} */ hl) {
+  pins.delete(hl.uuid);
   const cfi = view?.book && cfiOf(view.book, hl);
   if (!cfi) return;
   drawn.delete(cfi);
@@ -1670,6 +1676,35 @@ function anchorOf(/** @type {Range} */ range) {
   const dx = frame?.left ?? 0;
   const dy = frame?.top ?? 0;
   return { left: dx + first.left, right: dx + first.right, top: dy + first.top, bottom: dy + last.bottom };
+}
+
+/** The pointer resting on a note's * shows the note beside it. */
+function peekNote(/** @type {Document} */ doc, /** @type {MouseEvent} */ e) {
+  let found = null;
+  if (!annot && !e.buttons) {
+    for (const [uuid, pin] of pins) {
+      if (pin.doc !== doc) continue;
+      const line = firstLine(pin.range.getClientRects());
+      if (!line) continue;
+      const { box } = pinSpot(line);
+      if (e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom) {
+        found = { uuid, line };
+        break;
+      }
+    }
+  }
+  doc.documentElement.style.cursor = found ? 'default' : '';
+  if (!found) {
+    if (peek) peek = null;
+    return;
+  }
+  const hl = marks.find((m) => m.uuid === found.uuid);
+  if (!hl?.notes) return;
+  const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+  const x = (frame?.left ?? 0) + found.line.left - 4;
+  const top = (frame?.top ?? 0) + found.line.top;
+  const above = top > window.innerHeight / 2;
+  peek = { x, y: above ? window.innerHeight - top + 10 : top + 14, above, text: hl.notes };
 }
 
 /** After a click or drag in the book: selected text brings up the bar. */
@@ -1844,6 +1879,8 @@ async function browseDisk() {
 function closeView() {
   links?.hide();
   annot = null;
+  peek = null;
+  pins.clear();
   marksOpen = false;
   marks = [];
   drawn.clear();
@@ -1942,7 +1979,10 @@ async function showBook() {
   });
   view.addEventListener('draw-annotation', (/** @type {any} */ e) => {
     const hl = marks.find((m) => m.uuid === drawn.get(e.detail.annotation.value));
-    if (hl) drawHighlight(e.detail.draw, hl.style, isDark());
+    if (!hl) return;
+    drawHighlight(e.detail.draw, hl.style, isDark(), !!hl.notes);
+    if (hl.notes) pins.set(hl.uuid, { doc: e.detail.doc, range: e.detail.range });
+    else pins.delete(hl.uuid);
   });
   // A chapter has come in: its highlights are drawn on it.
   view.addEventListener('create-overlay', (/** @type {any} */ e) => {
@@ -1968,6 +2008,8 @@ async function showBook() {
     // Pressing anywhere in the book puts the bar away. Letting go may bring it back for new text.
     doc.addEventListener('pointerdown', () => annot && closeAnnot(false, false));
     doc.addEventListener('pointerup', () => setTimeout(() => checkSelection(doc, e.detail.index)));
+    doc.addEventListener('mousemove', (/** @type {MouseEvent} */ m) => peekNote(doc, m));
+    doc.addEventListener('mouseleave', () => (peek = null));
     links?.attach(doc, e.detail.index);
     watchChapter(doc);
     // This chapter's text size is known now, which can change whether two columns fit.
@@ -1988,6 +2030,7 @@ async function showBook() {
     if (ready && cfi && twoUp() && !holdSaves) savePositionSoon(cfi, fraction ?? 0);
     // The text under the bar has moved.
     if (annot && !changingChapter) closeAnnot();
+    peek = null;
   });
   readingEl.append(view);
   await view.open(book);
@@ -2108,6 +2151,15 @@ onMount(() => {
       <div class="notice">{notice}</div>
     {/if}
     <LinkPreview bind:this={links} getBook={() => view?.book} onJump={(href) => followLink(href)} />
+    {#if peek}
+      <div
+        class="note-peek"
+        dir="auto"
+        style:left="{Math.max(8, Math.min(peek.x, window.innerWidth - 308))}px"
+        style:top={peek.above ? null : `${peek.y}px`}
+        style:bottom={peek.above ? `${peek.y}px` : null}
+      >{peek.text}</div>
+    {/if}
     {#if annot}
       <Annotator
         anchor={annot.anchor}
@@ -2168,6 +2220,15 @@ onMount(() => {
 }
 .frame[data-theme$='dark'] .reading :global(::selection) { color: #1C1B18; }
 .idle-cover { position: absolute; inset: 0; z-index: 3; cursor: none; }
+.note-peek {
+  position: fixed; z-index: 3; max-width: 300px; max-height: 40vh; overflow: hidden;
+  box-sizing: border-box; padding: 8px 12px;
+  background: var(--zen-panel); color: var(--zen-ink);
+  border: 1px solid var(--zen-border); border-radius: 6px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.1);
+  font: 13px/1.45 var(--zen-font-sans); white-space: pre-wrap; overflow-wrap: anywhere;
+  pointer-events: none;
+}
 .reading.fullscreen { border-top: none; }
 .reading.two :global(foliate-view) {
   width: auto;
